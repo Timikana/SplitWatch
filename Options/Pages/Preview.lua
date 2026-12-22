@@ -23,30 +23,23 @@ function O.Pages.preview(parent)
     makeSection(parent, L["Preview the split"], 14, -8, "preview.main", 640)
 
     local computeBtn = makeButton(parent, L["Compute split"], 14, -38, 160, function()
-        local r = SplitW.Roster:Scan()
-        SplitW:GetDB().lastSplit = SplitW.Splitter:Compute(r)
-        SplitW._rosterDirty = false
+        SplitW:ComputeSplit()
         if parent.refresh then parent.refresh() end
     end, L["Read the current roster and run the snake-distribution algorithm."])
 
     local applyBtn = makeButton(parent, L["Apply split"], 178, -38, 160, function()
-        if SplitW:GetDB().confirmApply then
-            StaticPopup_Show("SPLITWATCH_CONFIRM_APPLY")
-        else
-            SplitW.Apply:Run()
-        end
+        SplitW.Apply:Request()
     end, L["Move every player to their assigned subgroup. Requires leader or assistant."])
 
     local function testLabel()
         return SplitW.Roster:IsTestMode() and L["Disable test mode"] or L["Enable test mode"]
     end
     local testBtn = makeButton(parent, testLabel(), 342, -38, 180, function() end,
-        L["Use a simulated 20-man roster for UI testing."])
+        L["Use a simulated raid to try the addon alone. Its size is set by the slider below."])
     testBtn:SetScript("OnClick", function()
         SplitW.Roster:SetTestMode(not SplitW.Roster:IsTestMode())
         testBtn:SetText(testLabel())
-        local r = SplitW.Roster:Scan()
-        SplitW:GetDB().lastSplit = SplitW.Splitter:Compute(r)
+        if SplitW.Roster:IsTestMode() then SplitW:ComputeSplit() end
         if parent.refresh then parent.refresh() end
     end)
     parent._testBtnRefresh = function() testBtn:SetText(testLabel()) end
@@ -56,7 +49,7 @@ function O.Pages.preview(parent)
         L["When OFF (default), a 2-click manual swap only moves those two players. When ON, the algorithm recomputes the entire split with the swapped pair locked, redistributing everyone else."]),
         "autoRebalanceAfterSwap")
     markAsNew(makeSlider(parent, L["Test roster size"], "testRosterSize",
-        10, 40, 1, 342, -68, 200,
+        10, 40, 1, 342, -73, 200,
         L["Number of simulated players when test mode is on. Tank/healer/DPS ratios scale automatically (e.g. 10-man → 2T+2H+6DPS, 25-man → 2T+5H+18DPS, 40-man → 3T+9H+28DPS)."]),
         "testRosterSize")
 
@@ -70,8 +63,8 @@ function O.Pages.preview(parent)
     srcFS:SetWidth(600); srcFS:SetJustifyH("LEFT")
     _registerInSection(srcFS)
 
-    -- Roster-change banner: visible only when GROUP_ROSTER_UPDATE fired since
-    -- the last successful Compute. RL clicks the inline button to recompute.
+    -- Outdated-split banner: someone joined, left or changed role since the last
+    -- compute, or a fight brought new numbers. RL clicks the button to recompute.
     local dirtyBanner = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     dirtyBanner:SetSize(600, 28)
     dirtyBanner:SetPoint("TOPLEFT", parent, "TOPLEFT", 14, -144)
@@ -84,15 +77,12 @@ function O.Pages.preview(parent)
     dirtyBanner:SetBackdropBorderColor(1, 0.82, 0, 0.8)
     local dirtyText = dirtyBanner:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     dirtyText:SetPoint("LEFT", dirtyBanner, "LEFT", 8, 0)
-    dirtyText:SetText("|cffffd100" .. L["Roster changed since last compute."] .. "|r")
     local dirtyBtn = CreateFrame("Button", nil, dirtyBanner, "UIPanelButtonTemplate")
     dirtyBtn:SetSize(140, 22)
     dirtyBtn:SetPoint("RIGHT", dirtyBanner, "RIGHT", -6, 0)
     dirtyBtn:SetText(L["Recompute"])
     dirtyBtn:SetScript("OnClick", function()
-        local r = SplitW.Roster:Scan()
-        SplitW:GetDB().lastSplit = SplitW.Splitter:Compute(r)
-        SplitW._rosterDirty = false
+        SplitW:ComputeSplit()
         if parent.refresh then parent.refresh() end
     end)
     addTooltip(dirtyBtn, L["Re-run the split with the updated roster."])
@@ -111,7 +101,7 @@ function O.Pages.preview(parent)
 
     local afterStatsFS = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     afterStatsFS:SetPoint("TOPLEFT", parent, "TOPLEFT", 360, -206)
-    afterStatsFS:SetWidth(300); afterStatsFS:SetJustifyH("LEFT")
+    afterStatsFS:SetWidth(304); afterStatsFS:SetJustifyH("LEFT")
     _registerInSection(afterStatsFS)
 
     local function makeTeamTitle(title, x)
@@ -207,7 +197,9 @@ function O.Pages.preview(parent)
     local function buildRowText(e, src)
         local r, g, b = classColor(e.class)
         local suffix = ""
-        local v = SplitW.DPSSource and SplitW.DPSSource:GetDPS(e.name)
+        local v
+        if e.role == "HEALER" then v = SplitW.DPSSource:GetHPS(e.name)
+        else v = SplitW.DPSSource:GetDPS(e.name) end
         if v and v > 0 then
             if src == "ILVL" then
                 suffix = string.format("  |cffaaaaaa[ilvl %d]|r", math.floor(v + 0.5))
@@ -235,7 +227,7 @@ function O.Pages.preview(parent)
     end
 
     local function renderTeamRows(team, cache, anchorTitle, columnX)
-        local src = SplitW:GetDB().dpsSource
+        local src = SplitW.DPSSource:Resolve()
         for i, e in ipairs(team) do
             local row = cache[i]
             if not row then
@@ -301,10 +293,10 @@ function O.Pages.preview(parent)
                                     if e.role == "TANK" then tk = tk + 1
                                     elseif e.role == "HEALER" then
                                         hl = hl + 1
-                                        hs = hs + (SplitW:GetEffectiveHPS(e) or 50)
+                                        hs = hs + (e.healScore or 50)
                                     else
                                         dp = dp + 1
-                                        sc = sc + (SplitW:GetEffectiveWeight(e) or 50)
+                                        sc = sc + (e.dmgScore or 50)
                                     end
                                 end
                                 return tk, hl, dp, sc, hs
@@ -350,8 +342,8 @@ function O.Pages.preview(parent)
     local function resizeSeparator(rowCount)
         local bottomY = -(298 + rowCount * 20 + 10)
         sep:ClearAllPoints()
-        sep:SetPoint("TOPLEFT",    parent, "TOPLEFT", 340, -270)
-        sep:SetPoint("BOTTOMLEFT", parent, "TOPLEFT", 340, bottomY)
+        sep:SetPoint("TOPLEFT",    parent, "TOPLEFT", 354, -270)
+        sep:SetPoint("BOTTOMLEFT", parent, "TOPLEFT", 354, bottomY)
     end
 
     local warnFS = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -366,6 +358,8 @@ function O.Pages.preview(parent)
         TEAM_A_OVER  = L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tTeam A is too large for any reasonable raid size."],
         TEAM_B_OVER  = L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tTeam B is too large for any reasonable raid size."],
         UNEVEN_TEAMS = L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tTeams differ by more than 1 player — score is balanced by giving the weakest DPS to the larger team."],
+        NO_DATA = ICON .. L["The DPS source has no data for this raid yet — manual weights were used."],
+        NO_ROLE = ICON .. L["Some players have no assigned role — they are counted as DPS."],
         CONSTRAINT_MISSING_BR            = ICON .. L["No Battle Rez class in the raid — constraint cannot be satisfied."],
         CONSTRAINT_MISSING_LUST          = ICON .. L["No Bloodlust giver in the raid — constraint cannot be satisfied."],
         CONSTRAINT_MISSING_MASS_DISPEL   = ICON .. L["No Priest in the raid — Mass Dispel constraint cannot be satisfied."],
@@ -393,15 +387,16 @@ function O.Pages.preview(parent)
     _registerInSection(emptyB)
 
     recomputeAndRefresh = function()
-        local r = SplitW.Roster:Scan()
-        SplitW:GetDB().lastSplit = SplitW.Splitter:Compute(r)
-        SplitW._rosterDirty = false
+        SplitW:ComputeSplit()
         if parent.refresh then parent.refresh() end
     end
 
     parent.refresh = function()
         if parent._testBtnRefresh then parent._testBtnRefresh() end
-        if SplitW._rosterDirty and SplitW:GetDB().lastSplit then
+        if (SplitW._rosterDirty or SplitW._dataDirty) and SplitW:GetDB().lastSplit then
+            dirtyText:SetText("|cffffd100" .. (SplitW._rosterDirty
+                and L["Roster changed since last compute."]
+                or L["New fight data since last compute."]) .. "|r")
             dirtyBanner:Show()
         else
             dirtyBanner:Hide()
@@ -416,27 +411,41 @@ function O.Pages.preview(parent)
         end
         local srcLabel = SplitW.DPSSource and SplitW.DPSSource:ActiveSourceLabel() or "?"
         srcFS:SetText("|cffaaaaaa" .. L["Source used for the split:"] .. "|r |cffffffff" .. srcLabel .. "|r")
-        local beforeA, beforeB = 0, 0
-        local bTA, bHA, bDA = 0, 0, 0
-        local bTB, bHB, bDB = 0, 0, 0
+        -- Current groups, counted with the same group layout as the split.
+        local half = math.ceil(roster.raid / 2)
+        local layout = SplitW:GetDB().lastSplit
+        local groupsA, groupsB = SplitW.Splitter:GetTargetGroups(
+            layout or { teamA = {}, teamB = {} }, not layout and half or nil)
+        local sideOf = {}
+        for _, g in ipairs(groupsA) do sideOf[g] = "A" end
+        for _, g in ipairs(groupsB) do sideOf[g] = "B" end
+        local before = {
+            A = { n = 0, TANK = 0, HEALER = 0, DAMAGER = 0 },
+            B = { n = 0, TANK = 0, HEALER = 0, DAMAGER = 0 },
+        }
+        local elsewhere = 0
         for _, list in ipairs({roster.tanks, roster.healers, roster.dps}) do
             for _, e in ipairs(list) do
-                local toA = (e.subgroup or 1) <= 2
-                if toA then beforeA = beforeA + 1 else beforeB = beforeB + 1 end
-                if e.role == "TANK" then
-                    if toA then bTA = bTA + 1 else bTB = bTB + 1 end
-                elseif e.role == "HEALER" then
-                    if toA then bHA = bHA + 1 else bHB = bHB + 1 end
+                local side = before[sideOf[e.subgroup or 1] or ""]
+                if side then
+                    side.n = side.n + 1
+                    side[e.role] = side[e.role] + 1
                 else
-                    if toA then bDA = bDA + 1 else bDB = bDB + 1 end
+                    elsewhere = elsewhere + 1
                 end
             end
         end
-        beforeStatsFS:SetText(string.format(
-            "|cffaaaaaa%s|r\n  A (1-2): %d (%dT %dH %dDPS)\n  B (3-4): %d (%dT %dH %dDPS)",
-            L["Current raid distribution"],
-            beforeA, bTA, bHA, bDA,
-            beforeB, bTB, bHB, bDB))
+        local function sideLine(label, groups, s)
+            local range = (#groups > 1) and (groups[1] .. "-" .. groups[#groups]) or tostring(groups[1])
+            return string.format("  %s (%s): %d (%dT %dH %dDPS)", label, range,
+                s.n, s.TANK, s.HEALER, s.DAMAGER)
+        end
+        local beforeText = "|cffaaaaaa" .. L["Current raid distribution"] .. "|r\n"
+            .. sideLine("A", groupsA, before.A) .. "\n" .. sideLine("B", groupsB, before.B)
+        if elsewhere > 0 then
+            beforeText = beforeText .. "\n  " .. format(L["Other groups: %d"], elsewhere)
+        end
+        beforeStatsFS:SetText(beforeText)
 
         local split = SplitW:GetDB().lastSplit
         if not split then
@@ -449,18 +458,17 @@ function O.Pages.preview(parent)
             return
         end
 
-        local hsA = math.floor((split.healScoreA or 0) + 0.5)
-        local hsB = math.floor((split.healScoreB or 0) + 0.5)
+        local hsA, hsB = split.healScoreA or 0, split.healScoreB or 0
         local hpsPart = (hsA > 0 or hsB > 0)
-            and function(v) return string.format(" — HPS %d", v) end
+            and function(v) return ", HPS " .. fmtNum(v) end
             or function() return "" end
         afterStatsFS:SetText(string.format(
-            "|cffffd100%s|r\n  A: %d (%dT %dH %dDPS — DPS %d%s)\n  B: %d (%dT %dH %dDPS — DPS %d%s)",
+            "|cffffd100%s|r\n  A: %d (%dT %dH %dDPS) DPS %s%s\n  B: %d (%dT %dH %dDPS) DPS %s%s",
             L["Proposed split"],
             #split.teamA, split.tanksA, split.healsA, split.dpsA,
-            math.floor(split.scoreA + 0.5), hpsPart(hsA),
+            fmtNum(split.scoreA), hpsPart(hsA),
             #split.teamB, split.tanksB, split.healsB, split.dpsB,
-            math.floor(split.scoreB + 0.5), hpsPart(hsB)))
+            fmtNum(split.scoreB), hpsPart(hsB)))
 
         titleA:SetText(string.format("%s  |cffaaaaaa(%d)|r", baseA, #split.teamA))
         titleB:SetText(string.format("%s  |cffaaaaaa(%d)|r", baseB, #split.teamB))
@@ -477,7 +485,7 @@ function O.Pages.preview(parent)
 
         local warnY = -(298 + rowCount * 20 + 24)
         warnFS:ClearAllPoints()
-        warnFS:SetPoint("TOPLEFT", parent, "TOPLEFT", 14, warnY)
+        warnFS:SetPoint("TOPLEFT", parent, "TOPLEFT", 28, warnY)
         resizeSeparator(rowCount)
 
         if #split.warnings > 0 then
@@ -544,6 +552,16 @@ StaticPopupDialogs["SPLITWATCH_CONFIRM_DELETE_PRESET"] = {
             SplitW:DeletePreset(self.data)
             if SplitW.RefreshAll then SplitW:RefreshAll() end
         end
+    end,
+    timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+}
+StaticPopupDialogs["SPLITWATCH_CONFIRM_RESET_ALL"] = {
+    text = L["Reset every SplitWatch setting, profile, lock and preset, then reload the UI? This can't be undone."],
+    button1 = ACCEPT or "Accept",
+    button2 = CANCEL or "Cancel",
+    OnAccept = function()
+        SplitWatchDB = nil
+        ReloadUI()
     end,
     timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }

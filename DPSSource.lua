@@ -1,584 +1,518 @@
 local addonName, SplitW = ...
+local L = SplitW.L
 
 SplitW.DPSSource = SplitW.DPSSource or {}
 local DPSSource = SplitW.DPSSource
 
+local ipairs, pairs, type, tonumber = ipairs, pairs, type, tonumber
+local GetTime = GetTime
+
 -- ============================================================
--- BUILT-IN COMBAT LOG TRACKER
--- Always available, zero addon dependency. Sums friendly damage from
--- COMBAT_LOG_EVENT_UNFILTERED per source name; resets on each combat start
--- and stores the previous combat's duration for DPS computation.
+-- SOURCES
+-- Every source is a lister: a function returning an array of
+--   { name = "Bob-Realm", class = "MAGE" | nil, dps = N | nil, hps = N | nil }
+-- GetDPS / GetHPS / ListActors all read the same cached list, so the preview,
+-- the debug command and the split always agree on the numbers.
 -- ============================================================
-local builtin = {
-    totalDamage  = {},         -- name -> raw damage this combat
-    totalHealing = {},         -- name -> effective healing this combat (overheal stripped)
-    combatStart  = nil,
-    lastCombatDuration = 0,
-    -- Snapshots persist after combat so DPS/HPS stay readable between pulls.
-    snapshotDamage   = {},
-    snapshotHealing  = {},
-    snapshotDuration = 0,
-}
+local LISTERS = {}
 
-local FRIENDLY = COMBATLOG_OBJECT_REACTION_FRIENDLY or 0x00000010
-local bit_band = bit.band
+-- Preference order when the user picks "Automatic", or picked a source that
+-- isn't available on this client.
+local AUTO_ORDER = { "BLIZZARD", "DETAILS", "RECOUNT", "SKADA" }
 
-local function trackCombatEvent()
-    local _, subevent, _, _, sourceName, sourceFlags = CombatLogGetCurrentEventInfo()
-    if not sourceName or not sourceFlags then return end
-    if bit_band(sourceFlags, FRIENDLY) == 0 then return end
-
-    if subevent == "SWING_DAMAGE" then
-        local amount = select(12, CombatLogGetCurrentEventInfo())
-        if type(amount) == "number" and amount > 0 then
-            builtin.totalDamage[sourceName] = (builtin.totalDamage[sourceName] or 0) + amount
-        end
-    elseif subevent == "SPELL_DAMAGE"
-        or subevent == "SPELL_PERIODIC_DAMAGE"
-        or subevent == "RANGE_DAMAGE" then
-        local amount = select(15, CombatLogGetCurrentEventInfo())
-        if type(amount) == "number" and amount > 0 then
-            builtin.totalDamage[sourceName] = (builtin.totalDamage[sourceName] or 0) + amount
-        end
-    elseif subevent == "SPELL_HEAL" or subevent == "SPELL_PERIODIC_HEAL" then
-        local amount, overheal = select(15, CombatLogGetCurrentEventInfo()),
-                                 select(16, CombatLogGetCurrentEventInfo())
-        if type(amount) == "number" and amount > 0 then
-            local effective = amount - (tonumber(overheal) or 0)
-            if effective > 0 then
-                builtin.totalHealing[sourceName] = (builtin.totalHealing[sourceName] or 0) + effective
-            end
-        end
-    end
+-- ============================================================
+-- VALUE GUARDS
+-- On the Midnight engine (retail 12.x, WoW Forever) combat numbers can be
+-- secret while a fight is running: comparing or dividing them raises an error.
+-- ============================================================
+local function isSecret(v)
+    return issecretvalue ~= nil and issecretvalue(v) or false
 end
 
-local clf = CreateFrame("Frame")
--- WoW 12.0 surfaces ADDON_ACTION_FORBIDDEN on COMBAT_LOG_EVENT_UNFILTERED
--- when SplitWatch registers it (root cause undiagnosed — Details!/Recount/Skada
--- all succeed). Deferring registration to PLAYER_LOGIN doesn't fix it either;
--- the protection appears to apply specifically to our load context. So the
--- built-in tracker stays unwired by default — the addon falls back gracefully
--- to Details!/Recount/Skada/Manual.
-DPSSource._builtinAvailable = false
-clf:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_REGEN_DISABLED" then
-        wipe(builtin.totalDamage)
-        wipe(builtin.totalHealing)
-        builtin.combatStart = GetTime()
-    elseif event == "PLAYER_REGEN_ENABLED" then
-        if builtin.combatStart then
-            builtin.lastCombatDuration = GetTime() - builtin.combatStart
-            wipe(builtin.snapshotDamage)
-            wipe(builtin.snapshotHealing)
-            for k, v in pairs(builtin.totalDamage)  do builtin.snapshotDamage[k]  = v end
-            for k, v in pairs(builtin.totalHealing) do builtin.snapshotHealing[k] = v end
-            builtin.snapshotDuration = builtin.lastCombatDuration
-        end
-        builtin.combatStart = nil
-    elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-        if CombatLogGetCurrentEventInfo then trackCombatEvent() end
-    end
-end)
+local function safeNumber(v)
+    if v == nil or isSecret(v) then return nil end
+    v = tonumber(v)
+    return v and v > 0 and v or nil
+end
 
-local function readBuiltin(name, liveTable, snapTable)
+local function safeString(v)
+    if v == nil or isSecret(v) or type(v) ~= "string" or v == "" then return nil end
+    return v
+end
+
+-- ============================================================
+-- NAMES
+-- GetRaidRosterInfo returns "Name" for our own realm and "Name-Realm" for the
+-- others. Meters may store either form for the same player.
+-- ============================================================
+local function shortName(n) return n:match("^([^-]+)") or n end
+
+local function fullName(n)
+    if n:find("-", 1, true) then return n end
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    return realm and (n .. "-" .. realm) or n
+end
+
+local function unitFullName(unit)
+    local name, realm = UnitName(unit)
+    name = safeString(name)
     if not name then return nil end
-    if builtin.combatStart then
-        local dur = math.max(1, GetTime() - builtin.combatStart)
-        local v = liveTable[name]
-        if v and v > 0 then return v / dur end
-    end
-    if builtin.snapshotDuration > 0 then
-        local v = snapTable[name]
-        if v and v > 0 then return v / builtin.snapshotDuration end
-    end
-    return nil
-end
-
-local function getDPSFromBuiltin(name)
-    return readBuiltin(name, builtin.totalDamage, builtin.snapshotDamage)
-end
-
-local function getHPSFromBuiltin(name)
-    return readBuiltin(name, builtin.totalHealing, builtin.snapshotHealing)
+    realm = safeString(realm)
+    return realm and (name .. "-" .. realm) or fullName(name)
 end
 
 -- ============================================================
--- DETAILS! — attr 1 = damage, 2 = healing.
--- Try current combat, then the last completed combat (GetCombat(1)) so the
--- preview still shows DPS/HPS after a fight ends.
+-- BLIZZARD BUILT-IN METER (C_DamageMeter): no addon needed.
 -- ============================================================
-local function _detailsCombat()
-    local Details = _G.Details or _G._detalhes
-    if not Details then return nil end
-    local function tryGet(getter)
-        local ok, c = pcall(getter)
-        if ok and type(c) == "table" then return c end
-        return nil
-    end
-    -- A combat is "non-empty" if either its public actor list OR its raw
-    -- container index has actor entries with a name. On retail 12.0 the
-    -- public GetActorList sometimes returns an empty array even when the
-    -- raw container c[1]/c[2] holds Combat actor objects.
-    local function hasActors(c)
-        if type(c) ~= "table" then return false end
-        if c.GetActorList then
-            for _, attr in ipairs({1, 2}) do
-                local ok, list = pcall(c.GetActorList, c, attr)
-                if ok and type(list) == "table" and #list > 0 then return true end
+local blizzardSnapshot = {}      -- last readable list, used while values are secret
+DPSSource._blizzardLocked = false
+
+local function readBlizzardSession(sessionType, meterType)
+    local ok, session = pcall(C_DamageMeter.GetCombatSessionFromType, sessionType, meterType)
+    if not ok or isSecret(session) or type(session) ~= "table" then return {}, false end
+    local sources = session.combatSources
+    if isSecret(sources) then return {}, true end
+    if type(sources) ~= "table" then return {}, false end
+    local duration = safeNumber(session.durationSeconds)
+    local rows, locked = {}, false
+    for _, s in ipairs(sources) do
+        if isSecret(s.name) or isSecret(s.amountPerSecond) or isSecret(s.totalAmount) then
+            locked = true
+        else
+            local name  = safeString(s.name)
+            local value = safeNumber(s.amountPerSecond)
+            if not value and duration then
+                local total = safeNumber(s.totalAmount)
+                value = total and total / duration
+            end
+            if name and value then
+                rows[#rows + 1] = { name = name, class = safeString(s.classFilename), value = value }
             end
         end
-        for _, idx in ipairs({1, 2}) do
-            local cont = c[idx]
-            if type(cont) == "table" then
-                local arr = cont._ActorTable or cont
-                if type(arr) == "table" then
-                    for _, v in pairs(arr) do
-                        if type(v) == "table" and (v.nome or v.name) then return true end
+    end
+    return rows, locked
+end
+
+function LISTERS.BLIZZARD()
+    if not DPSSource:IsAvailable("BLIZZARD") then return {} end
+    local types, sessions = Enum.DamageMeterType, Enum.DamageMeterSessionType
+    -- Last fight first; the overall session when no fight is recorded yet.
+    for _, sessionType in ipairs({ sessions.Current, sessions.Overall }) do
+        local damage, lockedD  = readBlizzardSession(sessionType, types.DamageDone)
+        local healing, lockedH = readBlizzardSession(sessionType, types.HealingDone)
+        if lockedD or lockedH then
+            DPSSource._blizzardLocked = true
+            return blizzardSnapshot
+        end
+        if #damage > 0 or #healing > 0 then
+            local seen, out = {}, {}
+            local function merge(rows, key)
+                for _, r in ipairs(rows) do
+                    local rec = seen[r.name]
+                    if not rec then
+                        rec = { name = r.name, class = r.class }
+                        seen[r.name] = rec
+                        out[#out + 1] = rec
                     end
+                    rec[key] = r.value
                 end
             end
-        end
-        return false
-    end
-    -- Probe a wide set of segment getters AND internal fields. The order
-    -- matters: prefer current/recent over overall, prefer public API over
-    -- internal table access. Each version of Details / each install state
-    -- (post-/reload, mid-combat, post-combat, freshly-loaded) populates a
-    -- different subset of these — we accept the first that has actors.
-    local candidates = {
-        function() return Details:GetCurrentCombat() end,
-        function() return Details:GetCombat(0) end,
-        function() return Details:GetCombat(1) end,
-        function() return Details:GetCombat(2) end,
-        function() return Details:GetCombat("overall") end,
-        function() return Details:GetCombat(-1) end,
-        function() return Details.tabela_vigente end,
-        function() return Details.current_combat end,
-        function() return Details.tabela_overall end,
-    }
-    local fallback
-    for _, getter in ipairs(candidates) do
-        local c = tryGet(getter)
-        if c then
-            if hasActors(c) then return c end
-            fallback = fallback or c
+            merge(damage, "dps")
+            merge(healing, "hps")
+            DPSSource._blizzardLocked = false
+            blizzardSnapshot = out
+            return out
         end
     end
-    return fallback
+    DPSSource._blizzardLocked = false
+    return {}
 end
 
-local function _detailsActors(combat, attr)
-    if not combat then return nil end
-    -- Public API path
+-- ============================================================
+-- DETAILS! (container 1 = damage, 2 = healing)
+-- ============================================================
+local function detailsActors(combat, attr)
     if combat.GetActorList then
         local ok, list = pcall(combat.GetActorList, combat, attr)
         if ok and type(list) == "table" and #list > 0 then return list end
     end
-    -- Raw container fallback: combat[attr] is a Container; its _ActorTable
-    -- (or the container itself in some versions) holds the actor objects.
-    local cont = combat[attr]
-    if type(cont) == "table" then
-        local arr = cont._ActorTable or cont
-        if type(arr) == "table" then
+    -- GetActorList can come back empty while the raw container holds actors.
+    local container = combat[attr]
+    local raw = type(container) == "table" and (container._ActorTable or container)
+    local out = {}
+    if type(raw) == "table" then
+        for _, v in pairs(raw) do
+            if type(v) == "table" and (v.nome or v.name) then out[#out + 1] = v end
+        end
+    end
+    return out
+end
+
+local function detailsCombat()
+    local Details = _G.Details or _G._detalhes
+    if not Details then return nil end
+    -- Recent segments first, then the overall one. Which of these is filled
+    -- depends on the moment (just reloaded, in combat, after combat).
+    local candidates = {
+        function() return Details:GetCurrentCombat() end,
+        function() return Details:GetCombat(1) end,
+        function() return Details:GetCombat(2) end,
+        function() return Details:GetCombat("overall") end,
+        function() return Details.tabela_vigente end,
+        function() return Details.tabela_overall end,
+    }
+    for _, getter in ipairs(candidates) do
+        local ok, c = pcall(getter)
+        if ok and type(c) == "table"
+           and (#detailsActors(c, 1) > 0 or #detailsActors(c, 2) > 0) then
+            return c
+        end
+    end
+    return nil
+end
+
+function LISTERS.DETAILS()
+    local combat = detailsCombat()
+    if not combat then return {} end
+    local elapsed
+    if combat.GetCombatTime then
+        local ok, t = pcall(combat.GetCombatTime, combat)
+        elapsed = ok and safeNumber(t) or nil
+    end
+    local seen, out = {}, {}
+    for attr, key in ipairs({ "dps", "hps" }) do
+        for _, actor in ipairs(detailsActors(combat, attr)) do
+            local name  = safeString(actor.nome) or safeString(actor.name)
+            local total = safeNumber(actor.total)
+            -- Names starting with "[" are Details' own aggregate rows.
+            if name and total and not name:match("^%[") then
+                local rec = seen[name]
+                if not rec then
+                    rec = { name = name, class = safeString(actor.classe) or safeString(actor.class) }
+                    seen[name] = rec
+                    out[#out + 1] = rec
+                end
+                rec[key] = total / math.max(1, elapsed or safeNumber(actor.tempo) or 1)
+            end
+        end
+    end
+    return out
+end
+
+-- ============================================================
+-- RECOUNT: db2.combatants[name].Fights[<data set>]
+-- ============================================================
+local RECOUNT_NOT_PLAYER = { PET = true, MOB = true, HOSTILE = true, UNKNOWN = true, UNGROUPED = true }
+
+function LISTERS.RECOUNT()
+    local Recount = _G.Recount
+    local combatants = Recount and Recount.db2 and Recount.db2.combatants
+    if type(combatants) ~= "table" then return {} end
+    local out = {}
+    for _, set in ipairs({ "CurrentFightData", "LastFightData", "OverallData" }) do
+        for name, c in pairs(combatants) do
+            local fight = type(c) == "table" and type(c.Fights) == "table" and c.Fights[set]
+            local active = type(fight) == "table" and safeNumber(fight.ActiveTime)
+            if active and not RECOUNT_NOT_PLAYER[c.enClass or ""] then
+                local damage, healing = safeNumber(fight.Damage), safeNumber(fight.Healing)
+                if damage or healing then
+                    out[#out + 1] = {
+                        name  = safeString(c.Name) or name,
+                        class = c.enClass,
+                        dps   = damage and damage / active,
+                        hps   = healing and healing / active,
+                    }
+                end
+            end
+        end
+        if #out > 0 then return out end
+    end
+    return out
+end
+
+-- ============================================================
+-- SKADA: older builds keep their own sets with a players array. Current
+-- builds display Blizzard's meter, so we read that one directly.
+-- ============================================================
+function LISTERS.SKADA()
+    local Skada = _G.Skada
+    if not Skada then return {} end
+    for _, set in ipairs({ Skada.current or false, Skada.last or false, Skada.total or false }) do
+        if type(set) == "table" and type(set.players) == "table" then
             local out = {}
-            for _, v in pairs(arr) do
-                if type(v) == "table" and (v.nome or v.name) then
-                    out[#out + 1] = v
+            for _, p in ipairs(set.players) do
+                local time = safeNumber(p.time) or safeNumber(set.time) or 1
+                local damage  = safeNumber(p.damage)  or safeNumber(p.damagedone)
+                local healing = safeNumber(p.healing) or safeNumber(p.healingdone)
+                if safeString(p.name) and (damage or healing) then
+                    out[#out + 1] = {
+                        name  = p.name,
+                        class = p.class,
+                        dps   = damage and damage / time,
+                        hps   = healing and healing / time,
+                    }
                 end
             end
             if #out > 0 then return out end
         end
     end
-    return nil
-end
-
--- Cross-realm normalisation: GetRaidRosterInfo returns "Name-Realm" for
--- cross-realm players; damage meters may store the same actor under either
--- "Name-Realm" or just "Name" depending on how the combat log reported it.
--- We compare both the full name and the short-name-only form on both sides.
-local function _shortName(n) return type(n) == "string" and (n:match("^([^-]+)") or n) or n end
-local function _nameMatch(actorName, lookup)
-    if not actorName or not lookup then return false end
-    if actorName == lookup then return true end
-    return _shortName(actorName) == _shortName(lookup)
-end
-
-local function getFromDetails(name, attr)
-    local combat = _detailsCombat()
-    local actors = _detailsActors(combat, attr)
-    if not actors then return nil end
-    local actor
-    for _, a in ipairs(actors) do
-        if _nameMatch(a.nome, name) or _nameMatch(a.name, name) then actor = a; break end
-    end
-    if not actor then return nil end
-    local total = actor.total or 0
-    local elapsed = (combat.GetCombatTime and combat:GetCombatTime()) or actor.tempo or 1
-    if elapsed <= 0 then elapsed = 1 end
-    return total > 0 and (total / elapsed) or nil
+    return LISTERS.BLIZZARD()
 end
 
 -- ============================================================
--- RECOUNT
+-- ITEM LEVEL (inspect)
+-- One inspect at a time, ~28 yards. The item level is a single power number,
+-- so it feeds both the DPS and the HPS score.
 -- ============================================================
-local function getFromRecount(name, kind)  -- kind = "damage" | "healing"
-    local Recount = _G.Recount
-    if not Recount then return nil end
-    local short = _shortName(name)
-    if Recount.GetCurrentDataSet then
-        local ok, set = pcall(Recount.GetCurrentDataSet, Recount)
-        if ok and set and (set[name] or set[short]) then
-            local p = set[name] or set[short]
-            if kind == "healing" then
-                return tonumber(p.HPS or p.hps
-                    or (p.Healing and p.ActiveTime and p.ActiveTime > 0 and p.Healing / p.ActiveTime))
-            end
-            return tonumber(p.DPS or p.dps
-                or (p.Damage and p.ActiveTime and p.ActiveTime > 0 and p.Damage / p.ActiveTime))
-        end
-    end
-    local cur = Recount.CurrentDataCollect
-    if Recount.db2 and Recount.db2.combats and cur and Recount.db2.combats[cur] then
-        local fight = Recount.db2.combats[cur].Fight
-        if fight and (fight[name] or fight[short]) then
-            local p = fight[name] or fight[short]
-            local val  = (kind == "healing") and (p.Healing or 0) or (p.Damage or 0)
-            local time = p.ActiveTime or p.TimeDamage or 1
-            if time > 0 then return val / time end
-        end
-    end
-    return nil
-end
+local ILVL_CACHE_TTL = 1800      -- a 40-man scan alone takes over a minute
+local ilvlCache = {}             -- "Name-Realm" -> { ilvl, time, range, class }
+local ilvlQueue = {}
+local ilvlPending                -- GUID of the inspect we asked for
+local ilvlTicket = 0             -- invalidates the timeout of a finished inspect
 
--- ============================================================
--- SKADA
--- ============================================================
-local function getFromSkada(name, kind)
-    local Skada = _G.Skada
-    if not Skada then return nil end
-    local set = Skada.current or (Skada.GetSet and Skada:GetSet("current"))
-    if not set or not set.players then
-        set = Skada.last or (Skada.GetSet and Skada:GetSet("last"))
-    end
-    if not set or not set.players then return nil end
-    for _, p in ipairs(set.players) do
-        if _nameMatch(p.name, name) then
-            local val
-            if kind == "healing" then
-                val = p.healing or p.healingdone or p.heal or 0
-            else
-                val = p.damage or p.damagedone or 0
-            end
-            local time = p.time or set.time or 1
-            if time > 0 and val and val > 0 then return val / time end
-        end
-    end
-    return nil
-end
-
--- ============================================================
--- PUBLIC API
--- ============================================================
--- ============================================================
--- ILVL SCANNER — uses Blizzard's NotifyInspect API to fetch each raid
--- member's average item level. Works without any third-party addon, but:
---   * inspect has a ~28-yard range limit
---   * one inspect at a time (we throttle ~1.5s between requests)
---   * results trickle in async via INSPECT_READY
--- Ilvl maps to both DPS and HPS weights (it's a single character-power
--- number) — a high-ilvl character is treated as both a strong damager and
--- a strong healer for balancing purposes.
--- ============================================================
-local ilvlCache = {}        -- name -> { ilvl = N, time = T, range = "MELEE"|"RANGED"|nil }
-
--- Spec ID → attack range. Captured at inspect time alongside ilvl so
--- melee/ranged classification is accurate for hybrid classes (Druid /
--- Shaman / Hunter / Paladin / Monk DPS specs all have melee + ranged
--- variants). Spec IDs are stable across patches.
+-- Spec → attack range, for the classes whose DPS specs differ. Any other spec
+-- falls back to Splitter.CLASS_RANGE.
 local SPEC_RANGE = {
-    -- Druid
-    [102] = "RANGED",  -- Balance
-    [103] = "MELEE",   -- Feral
-    -- Hunter
-    [253] = "RANGED",  -- Beast Mastery
-    [254] = "RANGED",  -- Marksmanship
-    [255] = "MELEE",   -- Survival
-    -- Shaman
-    [262] = "RANGED",  -- Elemental
-    [263] = "MELEE",   -- Enhancement
-    -- Paladin
-    [70]  = "MELEE",   -- Retribution
-    -- Monk
-    [269] = "MELEE",   -- Windwalker
-    -- Tank / healer specs return their canonical range too (used for
-    -- completeness even though only DPS specs flow into melee/ranged
-    -- balancing):
-    [104] = "MELEE",   -- Druid Guardian
-    [250] = "MELEE",   -- DK Blood
-    [581] = "MELEE",   -- DH Vengeance
-    [268] = "MELEE",   -- Monk Brewmaster
-    [66]  = "MELEE",   -- Paladin Protection
-    [73]  = "MELEE",   -- Warrior Protection
+    [102] = "RANGED", [103] = "MELEE",  [104] = "MELEE",    -- Druid
+    [253] = "RANGED", [254] = "RANGED", [255] = "MELEE",    -- Hunter
+    [262] = "RANGED", [263] = "MELEE",                      -- Shaman
+    [577] = "MELEE",  [581] = "MELEE",  [1480] = "RANGED",  -- Demon Hunter
 }
 
--- Public access for Splitter to enrich roster entries.
-local DPSSource = DPSSource
-function DPSSource:GetCachedRange(name)
-    local e = ilvlCache[name]
-    return e and e.range or nil
+-- Average of the equipped items, for clients without GetInspectItemLevel.
+local function ilvlFromItems(unit)
+    local getLevel = C_Item and C_Item.GetDetailedItemLevelInfo
+    if not getLevel or not GetInventoryItemLink then return nil end
+    local total, mainHand, offHand = 0, nil, nil
+    for slot = 1, 17 do
+        if slot ~= 4 then        -- shirt
+            local link = GetInventoryItemLink(unit, slot)
+            local lvl = link and safeNumber((getLevel(link))) or nil
+            if slot == 16 then mainHand = lvl elseif slot == 17 then offHand = lvl end
+            total = total + (lvl or 0)
+        end
+    end
+    -- A two-handed weapon counts for both hands.
+    if mainHand and not offHand then total = total + mainHand end
+    return total > 0 and total / 16 or nil
 end
-local ilvlQueue = {}        -- list of unit IDs awaiting inspect
-local ilvlBusy = false
-local ILVL_CACHE_TTL = 90   -- seconds before we refetch
 
-local ilvlFrame = CreateFrame("Frame")
-ilvlFrame:RegisterEvent("INSPECT_READY")
+local function readIlvl(unit)
+    if UnitIsUnit(unit, "player") and GetAverageItemLevel then
+        local _, equipped = GetAverageItemLevel()
+        if safeNumber(equipped) then return equipped end
+    end
+    if C_PaperDollInfo and C_PaperDollInfo.GetInspectItemLevel then
+        local ok, v = pcall(C_PaperDollInfo.GetInspectItemLevel, unit)
+        v = ok and safeNumber(v)
+        if v then return v end
+    end
+    return ilvlFromItems(unit)
+end
 
-local function _ilvlProcessNext()
-    if ilvlBusy then return end
+local function readRange(unit)
+    if UnitIsUnit(unit, "player") then
+        local ns = C_SpecializationInfo or {}
+        local getIndex = ns.GetSpecialization or _G.GetSpecialization
+        local getInfo  = ns.GetSpecializationInfo or _G.GetSpecializationInfo
+        local index = getIndex and getIndex()
+        local id = index and getInfo and getInfo(index)
+        return id and SPEC_RANGE[id] or nil
+    end
+    local getSpec = (C_SpecializationInfo and C_SpecializationInfo.GetInspectSpecialization)
+        or _G.GetInspectSpecialization
+    if not getSpec then return nil end
+    local ok, spec = pcall(getSpec, unit)
+    return ok and not isSecret(spec) and SPEC_RANGE[spec] or nil
+end
+
+local function storeUnit(unit)
+    local name = unitFullName(unit)
+    if not name then return end
+    local ilvl, range = readIlvl(unit), readRange(unit)
+    if not ilvl and not range then return end
+    local _, class = UnitClass(unit)
+    ilvlCache[name] = { ilvl = ilvl, time = GetTime(), range = range, class = class }
+    DPSSource:Invalidate()
+end
+
+local function processNextInspect()
+    if ilvlPending then return end
     local unit = table.remove(ilvlQueue, 1)
-    if not unit then return end
-    if not UnitExists(unit) or not CanInspect or not CanInspect(unit) then
-        C_Timer.After(0.3, _ilvlProcessNext)
+    if not unit then
+        if SplitW.RefreshAll then SplitW:RefreshAll() end
         return
     end
-    ilvlBusy = true
-    pcall(NotifyInspect, unit)
-    -- Safety timeout: if INSPECT_READY never fires (out of range, etc.),
-    -- unblock the queue after 3s and move on.
+    local guid = UnitExists(unit) and CanInspect(unit) and UnitGUID(unit) or nil
+    if not guid or isSecret(guid) then
+        C_Timer.After(0.1, processNextInspect)
+        return
+    end
+    ilvlPending = guid
+    ilvlTicket = ilvlTicket + 1
+    local ticket = ilvlTicket
+    NotifyInspect(unit)
+    -- INSPECT_READY never fires for a player who walks out of range.
     C_Timer.After(3, function()
-        if ilvlBusy then
-            ilvlBusy = false
-            _ilvlProcessNext()
+        if ilvlPending and ticket == ilvlTicket then
+            ilvlPending = nil
+            processNextInspect()
         end
     end)
 end
 
-ilvlFrame:SetScript("OnEvent", function(_, _, guid)
-    if not guid then ilvlBusy = false; _ilvlProcessNext(); return end
-    -- Find the raid unit matching this guid.
-    local total = GetNumGroupMembers() or 0
-    for i = 1, total do
-        local unit = (IsInRaid() and ("raid" .. i)) or ("party" .. i)
-        if UnitGUID(unit) == guid then
-            local ilvl
-            if C_PaperDollInfo and C_PaperDollInfo.GetInspectItemLevel then
-                local ok, v = pcall(C_PaperDollInfo.GetInspectItemLevel, unit)
-                if ok then ilvl = v end
-            end
-            if type(ilvl) == "number" and ilvl > 0 then
-                local n = UnitName(unit)
-                if n then
-                    -- Capture spec at the same time — same inspect window, no
-                    -- extra requests.
-                    local range
-                    if GetInspectSpecialization then
-                        local ok2, sid = pcall(GetInspectSpecialization, unit)
-                        if ok2 and type(sid) == "number" then
-                            range = SPEC_RANGE[sid]
-                        end
-                    end
-                    ilvlCache[n] = { ilvl = ilvl, time = GetTime(), range = range }
-                end
-            end
-            pcall(ClearInspectPlayer)
-            break
-        end
+local inspectFrame = CreateFrame("Frame")
+inspectFrame:RegisterEvent("INSPECT_READY")
+inspectFrame:SetScript("OnEvent", function(_, _, guid)
+    if not guid or isSecret(guid) then return end
+    local prefix = IsInRaid() and "raid" or "party"
+    for i = 1, GetNumGroupMembers() or 0 do
+        local unit = prefix .. i
+        local g = UnitGUID(unit)
+        if g and not isSecret(g) and g == guid then storeUnit(unit); break end
     end
-    ilvlBusy = false
-    C_Timer.After(1.5, _ilvlProcessNext)
+    -- Inspects started by the player or another addon also land here: we keep
+    -- their data, but only our own request moves the queue on.
+    if guid == ilvlPending then
+        ilvlPending = nil
+        if not (InspectFrame and InspectFrame:IsShown()) then ClearInspectPlayer() end
+        C_Timer.After(1.5, processNextInspect)
+    end
 end)
 
 function DPSSource:RefreshIlvl()
     wipe(ilvlQueue)
-    local n = GetNumGroupMembers() or 0
-    if n == 0 then return end
+    storeUnit("player")
     local prefix = IsInRaid() and "raid" or "party"
-    for i = 1, n do
+    for i = 1, GetNumGroupMembers() or 0 do
         local unit = prefix .. i
         if UnitExists(unit) and not UnitIsUnit(unit, "player") then
             ilvlQueue[#ilvlQueue + 1] = unit
         end
     end
-    -- Cache our own ilvl directly (no inspect needed for the player).
-    if C_PaperDollInfo and C_PaperDollInfo.GetInspectItemLevel then
-        local ok, v = pcall(C_PaperDollInfo.GetInspectItemLevel, "player")
-        if ok and v and v > 0 then
-            ilvlCache[UnitName("player") or "?"] = { ilvl = v, time = GetTime() }
-        end
-    elseif GetAverageItemLevel then
-        local _, equipped = pcall(GetAverageItemLevel)
-        if equipped and equipped > 0 then
-            ilvlCache[UnitName("player") or "?"] = { ilvl = equipped, time = GetTime() }
-        end
-    end
-    _ilvlProcessNext()
+    processNextInspect()
 end
 
-local function getFromIlvl(name)
-    if not name then return nil end
-    local entry = ilvlCache[name]
-    if entry and (GetTime() - entry.time) < ILVL_CACHE_TTL then
-        return entry.ilvl
-    end
-    return nil
-end
-
-local function listFromIlvl()
+function LISTERS.ILVL()
     local out = {}
-    for name, entry in pairs(ilvlCache) do
-        if entry and entry.ilvl and entry.ilvl > 0
-            and (GetTime() - entry.time) < ILVL_CACHE_TTL then
-            out[#out + 1] = { name = name, class = nil, dps = entry.ilvl, hps = entry.ilvl }
+    for name, e in pairs(ilvlCache) do
+        if e.ilvl and GetTime() - e.time < ILVL_CACHE_TTL then
+            out[#out + 1] = { name = name, class = e.class, dps = e.ilvl, hps = e.ilvl }
         end
     end
     return out
 end
 
-function DPSSource:GetDPS(name)
-    local src = SplitW:GetDB().dpsSource
-    if src == "BUILTIN" then return getDPSFromBuiltin(name) end
-    if src == "DETAILS" then return getFromDetails(name, 1) end
-    if src == "RECOUNT" then return getFromRecount(name, "damage") end
-    if src == "SKADA"   then return getFromSkada(name, "damage") end
-    if src == "ILVL"    then return getFromIlvl(name) end
-    return nil
-end
-
-function DPSSource:GetHPS(name)
-    local src = SplitW:GetDB().dpsSource
-    if src == "BUILTIN" then return getHPSFromBuiltin(name) end
-    if src == "DETAILS" then return getFromDetails(name, 2) end
-    if src == "RECOUNT" then return getFromRecount(name, "healing") end
-    if src == "SKADA"   then return getFromSkada(name, "healing") end
-    if src == "ILVL"    then return getFromIlvl(name) end
-    return nil
+-- "MELEE" / "RANGED" when the player's spec was inspected, nil otherwise.
+function DPSSource:GetCachedRange(name)
+    local e = name and ilvlCache[fullName(name)]
+    return e and e.range or nil
 end
 
 -- ============================================================
--- LIST ACTORS — enumerates everyone the active source has data for.
--- Used by the preview pane when the user isn't in a raid so they can still
--- verify Details!/Recount/Skada is hooked correctly. Returns:
---   { { name = "...", class = "WARRIOR" | nil, dps = N|nil, hps = N|nil }, ... }
+-- LOOKUP
+-- Lists are rebuilt at most once per second: one split asks for every raid
+-- member several times.
 -- ============================================================
-local function listFromDetails()
-    local out = {}
-    local combat = _detailsCombat()
-    if not combat then return out end
-    local elapsed = (combat.GetCombatTime and combat:GetCombatTime()) or 1
-    if elapsed <= 0 then elapsed = 1 end
+local CACHE_TTL = 1
+local cache = {}                 -- source -> { time, list, full, short }
 
-    local seen = {}
-    local function walk(actors, key)
-        if not actors then return end
-        for _, actor in ipairs(actors) do
-            local n = actor.nome or actor.name
-            -- Drop only the synthetic [*] aggregate Details inserts at index 1
-            -- (its name starts with [). Keep everything else so solo / pet
-            -- damage / environment actors all show up — better to show too
-            -- much than miss the player.
-            if type(n) == "string" and not n:match("^%[") then
-                local rec = seen[n] or { name = n, class = actor.classe or actor.class }
-                local total = actor.total or 0
-                if total > 0 then rec[key] = total / elapsed end
-                seen[n] = rec
-            end
-        end
+function DPSSource:Invalidate() wipe(cache) end
+
+local function getCache(source)
+    local c = cache[source]
+    if c and GetTime() - c.time < CACHE_TTL then return c end
+    local lister = LISTERS[source]
+    local ok, list = true, {}
+    if lister then ok, list = pcall(lister) end
+    if not ok then
+        DPSSource._lastError = list
+        list = {}
     end
-    walk(_detailsActors(combat, 1), "dps")
-    walk(_detailsActors(combat, 2), "hps")
-    for _, rec in pairs(seen) do
-        if rec.dps or rec.hps then out[#out + 1] = rec end
+    c = { time = GetTime(), list = list, full = {}, short = {} }
+    for _, rec in ipairs(list) do
+        c.full[fullName(rec.name)] = rec
+        local s = shortName(rec.name)
+        -- false = two players share this short name: never guess between them.
+        if c.short[s] == nil then c.short[s] = rec else c.short[s] = false end
     end
-    return out
+    cache[source] = c
+    return c
 end
 
-local function listFromRecount()
-    local out = {}
-    local Recount = _G.Recount
-    if not Recount then return out end
-    local cur = Recount.CurrentDataCollect
-    if Recount.db2 and Recount.db2.combats and cur and Recount.db2.combats[cur] then
-        local fight = Recount.db2.combats[cur].Fight
-        if fight then
-            for n, p in pairs(fight) do
-                if type(p) == "table" then
-                    local dps = (p.Damage and p.ActiveTime and p.ActiveTime > 0)
-                        and (p.Damage / p.ActiveTime) or nil
-                    local hps = (p.Healing and p.ActiveTime and p.ActiveTime > 0)
-                        and (p.Healing / p.ActiveTime) or nil
-                    out[#out + 1] = { name = n, dps = dps, hps = hps, class = p.Class or p.class }
-                end
-            end
+-- ============================================================
+-- PUBLIC API
+-- ============================================================
+function DPSSource:IsAvailable(source)
+    if source == "DETAILS" then return (_G.Details or _G._detalhes) ~= nil end
+    if source == "RECOUNT" then return _G.Recount ~= nil end
+    if source == "SKADA"   then return _G.Skada ~= nil end
+    if source == "BLIZZARD" then
+        if not (C_DamageMeter and C_DamageMeter.GetCombatSessionFromType
+                and Enum and Enum.DamageMeterType and Enum.DamageMeterSessionType) then
+            return false
         end
+        if not C_DamageMeter.IsDamageMeterAvailable then return true end
+        local ok, available = pcall(C_DamageMeter.IsDamageMeterAvailable)
+        return ok and not isSecret(available) and available and true or false
     end
-    return out
+    return true                  -- AUTO, ILVL, MANUAL
 end
 
-local function listFromSkada()
-    local out = {}
-    local Skada = _G.Skada
-    if not Skada then return out end
-    local set = Skada.current or (Skada.GetSet and Skada:GetSet("current"))
-    if not set or not set.players then
-        set = Skada.last or (Skada.GetSet and Skada:GetSet("last"))
+-- The source really used: the user's choice when it can work here, otherwise
+-- the first loaded meter that has data, then the first loaded one.
+function DPSSource:Resolve()
+    local chosen = SplitW:GetDB().dpsSource or "AUTO"
+    if chosen ~= "AUTO" and (chosen == "MANUAL" or LISTERS[chosen]) and self:IsAvailable(chosen) then
+        return chosen
     end
-    if not set or not set.players then return out end
-    local elapsed = set.time or 1
-    if elapsed <= 0 then elapsed = 1 end
-    for _, p in ipairs(set.players) do
-        local dmg  = p.damage or p.damagedone or 0
-        local heal = p.healing or p.healingdone or p.heal or 0
-        out[#out + 1] = {
-            name  = p.name,
-            class = p.class,
-            dps   = (dmg  > 0) and (dmg  / elapsed) or nil,
-            hps   = (heal > 0) and (heal / elapsed) or nil,
-        }
+    local first
+    for _, source in ipairs(AUTO_ORDER) do
+        if self:IsAvailable(source) then
+            if #getCache(source).list > 0 then return source end
+            first = first or source
+        end
     end
-    return out
+    return first or "MANUAL"
 end
 
 function DPSSource:ListActors()
-    local src = SplitW:GetDB().dpsSource
-    if src == "DETAILS" then return listFromDetails() end
-    if src == "RECOUNT" then return listFromRecount() end
-    if src == "SKADA"   then return listFromSkada() end
-    if src == "ILVL"    then return listFromIlvl()    end
-    return {}
+    return getCache(self:Resolve()).list
 end
 
-function DPSSource:IsAvailable(source)
-    if source == "BUILTIN" then return DPSSource._builtinAvailable and true or false end
-    if source == "DETAILS" then return _G.Details ~= nil end
-    if source == "RECOUNT" then return _G.Recount ~= nil end
-    if source == "SKADA"   then return _G.Skada ~= nil end
-    if source == "ILVL"    then return true end  -- uses Blizzard inspect API
-    return true -- MANUAL
+local function lookup(name, key)
+    if not name then return nil end
+    local c = getCache(DPSSource:Resolve())
+    local rec = c.full[fullName(name)] or c.short[shortName(name)]
+    return rec and rec[key] or nil
+end
+
+function DPSSource:GetDPS(name) return lookup(name, "dps") end
+function DPSSource:GetHPS(name) return lookup(name, "hps") end
+
+local SOURCE_LABELS = {
+    DETAILS = "Details!", RECOUNT = "Recount", SKADA = "Skada",
+}
+
+function DPSSource:SourceLabel(source)
+    if source == "BLIZZARD" then return L["Blizzard damage meter"] end
+    if source == "ILVL"     then return L["Item Level (inspect)"] end
+    if source == "AUTO"     then return L["Automatic (best available)"] end
+    if source == "MANUAL"   then return L["Manual (per-player slider)"] end
+    return SOURCE_LABELS[source] or tostring(source)
 end
 
 function DPSSource:ActiveSourceLabel()
-    local src = SplitW:GetDB().dpsSource
-    if src == "BUILTIN" then
-        if not DPSSource._builtinAvailable then
-            return "Built-in (blocked by Blizzard event protection)"
-        elseif builtin.snapshotDuration > 0 then
-            return string.format("Built-in (last combat: %ds)", math.floor(builtin.snapshotDuration + 0.5))
-        elseif builtin.combatStart then
-            return "Built-in (combat in progress)"
-        else
-            return "Built-in (no combat data yet)"
-        end
-    elseif src == "DETAILS" then
-        return self:IsAvailable("DETAILS") and "Details!" or "Details! (not loaded)"
-    elseif src == "RECOUNT" then
-        return self:IsAvailable("RECOUNT") and "Recount" or "Recount (not loaded)"
-    elseif src == "SKADA" then
-        return self:IsAvailable("SKADA") and "Skada" or "Skada (not loaded)"
-    elseif src == "ILVL" then
-        local n = 0
-        for _ in pairs(ilvlCache) do n = n + 1 end
-        return string.format("Item Level (inspect) — %d cached", n)
+    local chosen, used = SplitW:GetDB().dpsSource, self:Resolve()
+    local text = self:SourceLabel(used)
+    if used ~= "MANUAL" then
+        text = text .. " — " .. string.format(L["%d players with data"], #getCache(used).list)
     end
-    return "Manual"
+    if used == "BLIZZARD" and self._blizzardLocked then
+        text = text .. " " .. L["(locked during combat)"]
+    end
+    if chosen ~= used and chosen ~= "AUTO" then
+        text = text .. " " .. string.format(L["(%s is not loaded)"], self:SourceLabel(chosen))
+    end
+    return text
 end

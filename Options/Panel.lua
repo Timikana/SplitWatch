@@ -188,6 +188,8 @@ local function makeSection(parent, title, x, y, key, width)
 
     function section:Toggle()
         self:SetCollapsed(not self._collapsed, true)
+        -- Expanding shows every child: let the page hide the ones it doesn't need.
+        if not self._collapsed and panel and panel.refreshAll then panel.refreshAll() end
     end
 
     function section:ResetToDefaults()
@@ -315,6 +317,20 @@ local function build()
         pcall(panel.SetPortraitToAsset, panel, PORTRAIT_TEX)
     end
 
+    -- Client banner — only on non-retail clients. Sits between the title
+    -- bar and pageHolder (y = -60), so it stays visible on every tab.
+    if SplitW.IS_FOREVER or SplitW.IS_CLASSIC then
+        local banner = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        banner:SetPoint("TOPLEFT",  panel, "TOPLEFT",  80, -34)
+        banner:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -16, -34)
+        banner:SetJustifyH("LEFT")
+        banner:SetTextColor(1, 0.82, 0)
+        banner:SetText("|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|t "
+            .. (SplitW.IS_FOREVER
+                and L["WoW Forever version — not fully tested in raids yet, please report bugs."]
+                or L["Classic version — UI not fully tested in raids yet, please report bugs."]))
+    end
+
     pageHolder = CreateFrame("Frame", nil, panel)
     pageHolder:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -60)
     pageHolder:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -8, 32)
@@ -427,7 +443,9 @@ local function build()
         local target = cur and cur.content or cur
         if target and target.refresh then target:refresh() end
     end
-    SplitW.RefreshAll = refresh
+    -- Game events call this often: skip the work while the window is closed.
+    -- ToggleOptions refreshes through panel.refreshAll before showing it.
+    SplitW.RefreshAll = function() if panel:IsShown() then refresh() end end
     panel.refreshAll = refresh
 
     selectTab("setup")
@@ -546,6 +564,15 @@ function SplitW:ToggleOptions()
     end
 end
 
+-- Computes a split and opens the window on the Preview tab.
+function SplitW:ShowPreview()
+    SplitW:ComputeSplit()
+    if not panel then build() end
+    SplitW._panel = panel
+    selectTab("preview")
+    panel:Show()
+end
+
 function SplitW:ShowOptionsAt(point, relPoint, x, y)
     if not panel then build() end
     SplitW._panel = panel
@@ -584,7 +611,7 @@ function SplitW:RegisterBlizzardSettings()
     local sub = host:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
     sub:SetWidth(540); sub:SetJustifyH("LEFT")
-    sub:SetText(format(L["Auto-split your 20-man raid — v%s\nClick the button below to open the SplitWatch options panel."], v))
+    sub:SetText(format(L["Auto-split your raid — v%s\nClick the button below to open the SplitWatch options panel."], v))
 
     local btn = CreateFrame("Button", nil, host, "UIPanelButtonTemplate")
     btn:SetSize(220, 26)

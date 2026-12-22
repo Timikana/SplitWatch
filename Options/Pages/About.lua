@@ -85,7 +85,7 @@ function O.Pages.about(parent)
         "|cffffff00/splitw|r — "         .. L["open options"] .. "\n" ..
         "|cffffff00/splitw preview|r — " .. L["compute and show split preview"] .. "\n" ..
         "|cffffff00/splitw apply|r — "   .. L["apply the current split via SetRaidSubgroup"] .. "\n" ..
-        "|cffffff00/splitw test|r — "    .. L["toggle simulated 20-man roster"] .. "\n" ..
+        "|cffffff00/splitw test|r — "    .. L["toggle a simulated raid"] .. "\n" ..
         "|cffffff00/splitw reset|r — "   .. L["reset all settings + reload"])
     _registerInSection(cmds)
 
@@ -112,7 +112,7 @@ function O.Pages.about(parent)
     addTooltip(alphaSlider, L["Opacity of this options window. Saved account-wide."])
 
     local btnResetWin = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    btnResetWin:SetSize(220, 22)
+    btnResetWin:SetSize(270, 22)
     btnResetWin:SetPoint("TOPLEFT", parent, "TOPLEFT", 260, -334)
     btnResetWin:SetText(L["Reset window position"])
     btnResetWin:SetScript("OnClick", function()
@@ -129,6 +129,19 @@ function O.Pages.about(parent)
     -- ---- Changelog (chained at the bottom) ----
     makeSection(parent, L["Changelog"], 14, -400, "about.changelog")
     local entries = {
+        { ver = "0.4.0", date = "2026-12-22", lines = {
+            L["• WoW Forever support. MoP Classic and retail 12.1.7 are supported too."],
+            L["• New default DPS source: the Blizzard damage meter, built into the game, no addon needed. Profiles and presets saved on the old default (Details!) switch once; you can pick Details! again in Setup."],
+            L["• New Automatic source: the Blizzard meter first, then Details!, Recount or Skada if it has no data."],
+            L["• Fix: Apply now really sorts the raid. It swaps two players when the target group is full, checks every move, retries, and lists anyone it could not move."],
+            L["• Fix: balancing with partial data. A player without data gets the average of their role instead of 50."],
+            L["• Fix: broadcast on Apply, Recount reading, item level scan across realms and on MoP Classic, /splitw lock, presets missing two rules."],
+            L["• Fix: a split computed in test mode can no longer be applied to the real raid."],
+            L["• Data broker: info bars show the proposed split. Shift + left click computes it and opens the Preview."],
+            L["• After a fight, SplitWatch can offer a Recompute button (option in Setup). It never recomputes by itself."],
+            L["• Display: NEW badges, long labels and team totals no longer overlap."],
+            L["• 0 required addons. Sister addons: BossWatch, TankWatch."],
+        }},
         { ver = "0.3.5", date = "2026-08-12", lines = {
             L["• Patch 12.1 compatibility — TOC bumped (120100 retail, 50504 MoP Classic). Full 12.1 API audit: nothing SplitWatch uses is broken; the new secret-value returns on group APIs never apply to your own raid members."],
             L["• Fix: Details! reader falls back to the raw actor container when GetActorList returns empty (post-/reload states), and probes internal combat fields as a last resort."],

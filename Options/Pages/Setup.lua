@@ -34,8 +34,8 @@ function O.Pages.setup(parent)
         14, -68, L["Show a popup before mass-moving raid members"])
     makeCheck(parent, L["Print summary on apply"], "showOnApply",
         14, -96, L["Print a one-line summary to chat after a successful apply"])
-    markAsNew(makeCheck(parent, L["Auto-refresh after combat"], "autoRefresh",
-        14, -124, L["Recompute weights from the DPS source every time combat ends"]),
+    markAsNew(makeCheck(parent, L["Offer to recompute after combat"], "autoRefresh",
+        14, -124, L["After each fight, show a Recompute button on the Preview tab. The split never changes by itself."]),
         "autoRefresh")
     markAsNew(makeCheck(parent, L["Broadcast team composition on Apply"], "broadcastOnApply",
         360, -40, L["Post the team rosters to chat when a split is applied."]),
@@ -52,25 +52,23 @@ function O.Pages.setup(parent)
         "broadcastChannel")
 
     makeSection(parent, L["DPS source"], 14, -160, "setup.dps_source")
-    local sources = {
-        { text = "Details!",                       value = "DETAILS" },
-        { text = "Recount",                        value = "RECOUNT" },
-        { text = "Skada",                          value = "SKADA"   },
-        { text = L["Item Level (inspect)"],        value = "ILVL"    },
-        { text = L["Manual (per-player slider)"], value = "MANUAL"  },
-    }
+    local sources = {}
+    for _, s in ipairs({ "BLIZZARD", "AUTO", "DETAILS", "RECOUNT", "SKADA", "ILVL", "MANUAL" }) do
+        sources[#sources + 1] = { text = SplitW.DPSSource:SourceLabel(s), value = s }
+    end
     makeDropdown(parent, L["Pick the data source for DPS / HPS"], "dpsSource",
         sources, 14, -195, 220,
-        L["Details!/Recount/Skada read live DPS+HPS from those addons when loaded. Item Level inspects each raid member (28y range). Manual uses the per-player sliders on the Weights tab."],
+        L["The Blizzard damage meter is built into the game and needs no addon. Automatic uses it first, then Details!, Recount or Skada if it has no data. Item Level inspects each raid member (28y range). Manual uses the per-player sliders on the Composition tab."],
         function(v) return SplitW.DPSSource and SplitW.DPSSource:IsAvailable(v) end)
 
-    local statusFS = makeLabel(parent, "", 260, -211)
+    local statusFS = makeLabel(parent, "", 260, -198)
+    statusFS:SetWidth(400); statusFS:SetJustifyH("LEFT")
     statusFS.refresh = function()
         statusFS:SetText("|cffaaaaaa" .. L["Active source"] .. ":|r " .. SplitW.DPSSource:ActiveSourceLabel())
     end
     statusFS:refresh()
 
-    local refreshIlvlBtn = makeButton(parent, L["Scan raid ilvl"], 260, -230, 140, function()
+    local refreshIlvlBtn = makeButton(parent, L["Scan raid ilvl"], 260, -230, 180, function()
         if SplitW.DPSSource and SplitW.DPSSource.RefreshIlvl then
             SplitW.DPSSource:RefreshIlvl()
             C_Timer.After(0.5, function()
@@ -93,7 +91,7 @@ function O.Pages.setup(parent)
     _registerInSection(hintFS)
 
     local previewScroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
-    previewScroll:SetPoint("TOPLEFT", parent, "TOPLEFT", 14, -382)
+    previewScroll:SetPoint("TOPLEFT", parent, "TOPLEFT", 14, -392)
     previewScroll:SetSize(600, 110)
     local previewContent = CreateFrame("Frame", nil, previewScroll)
     previewContent:SetSize(580, 1)
@@ -279,14 +277,6 @@ function O.Pages.setup(parent)
     end
     parent._refreshPresetList = refreshPresetList
     refreshPresetList()
-
-    -- Classic banner
-    if WOW_PROJECT_ID and WOW_PROJECT_MAINLINE and WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE then
-        local banner = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        banner:SetPoint("TOPLEFT", parent, "TOPLEFT", 14, -810)
-        banner:SetWidth(600); banner:SetJustifyH("LEFT")
-        banner:SetText("|cffffd100" .. L["WARN_CLASSIC"] .. "|r")
-    end
 
     parent.refresh = function()
         statusFS:refresh()
