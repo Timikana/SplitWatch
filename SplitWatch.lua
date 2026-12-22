@@ -1,6 +1,11 @@
 local addonName, SplitW = ...
 _G[addonName] = SplitW
 
+-- WoW Forever runs on the retail engine but reports its own project id.
+SplitW.IS_FOREVER = WOW_PROJECT_CAMELOT ~= nil and WOW_PROJECT_ID == WOW_PROJECT_CAMELOT
+SplitW.IS_CLASSIC = WOW_PROJECT_ID ~= nil and WOW_PROJECT_ID ~= WOW_PROJECT_MAINLINE
+    and not SplitW.IS_FOREVER
+
 -- ============================================================
 -- DEFAULTS
 -- ============================================================
@@ -14,8 +19,11 @@ SplitW.Defaults = {
     weightMin     = 1,
     weightMax     = 100,
     weightDefault = 50,
-    dpsSource     = "DETAILS", -- DETAILS | RECOUNT | SKADA | BUILTIN | MANUAL — Details! by default since it's the most accurate and most users have it. Built-in (combat log parser) is currently blocked by Blizzard event protection on retail 12.0 — kept in the dropdown but auto-degrades to MANUAL when unavailable.
-    autoRefresh   = false,    -- auto-rescan after each combat ends
+    -- AUTO | DETAILS | RECOUNT | SKADA | BLIZZARD | ILVL | MANUAL.
+    -- See DPSSource:Resolve for what AUTO picks.
+    dpsSource     = "BLIZZARD",
+    -- After each fight, offer to recompute with the new numbers (never does it).
+    autoRefresh   = false,
 
     -- Per-player manual weights: { ["Name"] = 50, ... }
     weights       = {},
@@ -23,11 +31,13 @@ SplitW.Defaults = {
     -- Constraints applied AFTER the score-based snake distribution. Each
     -- toggle independently enforces that both teams satisfy the rule. See
     -- Splitter.lua CONSTRAINTS for the class lists.
-    constraintBR        = true,   -- ≥1 battle-rez per team (Druid/DK/Warlock/Hunter/Paladin/DH)
+    constraintBR        = true,   -- ≥1 battle-rez per team (Druid/DK/Warlock)
     constraintLust      = true,   -- ≥1 lust-giver per team (Shaman/Mage/Hunter/Evoker)
     constraintMR        = false,  -- equalise melee/ranged ratio between teams
     constraintMassDisp  = false,  -- ≥1 Priest per team (Mass Dispel)
-    constraintDecurse   = false,  -- ≥1 decurser per team (Mage/Druid/Shaman/Monk)
+    constraintDecurse   = false,  -- ≥1 decurser per team (Mage/Druid/Shaman)
+    constraintExternal  = false,  -- ≥1 healer with an external cooldown per team
+    constraintSoak      = false,  -- ≥1 immunity class per team
 
     -- Manual locks: { ["PlayerName"] = "A" | "B" } — locked players are placed
     -- on their team before snake distribution and excluded from all swaps.
@@ -87,12 +97,33 @@ local function seedDefaults(target)
     end
 end
 
+-- Up to v0.3.5 "DETAILS" was the default source and got written into every
+-- profile and preset, so a saved "DETAILS" says nothing about the user's choice.
+-- Runs once per account: picking Details! again afterwards sticks.
+local DB_VERSION = 2
+
+local function migrateDefaultSource()
+    local function move(t)
+        if type(t) == "table" and (t.dpsSource == "DETAILS" or t.dpsSource == "AUTO") then
+            t.dpsSource = SplitW.Defaults.dpsSource
+        end
+    end
+    for _, profile in pairs(SplitWatchDB.profiles) do
+        move(profile)
+        for _, preset in pairs(profile.presets or {}) do move(preset.config) end
+    end
+end
+
 local function ensureProfilesDB()
     SplitWatchDB = SplitWatchDB or {}
     if not SplitWatchDB.profiles then
         SplitWatchDB.profiles = { Default = {} }
         SplitWatchDB.charBindings = {}
-        SplitWatchDB.version = 1
+        SplitWatchDB.version = DB_VERSION
+    end
+    if (SplitWatchDB.version or 1) < DB_VERSION then
+        migrateDefaultSource()
+        SplitWatchDB.version = DB_VERSION
     end
     SplitWatchDB.profiles.Default = SplitWatchDB.profiles.Default or {}
     SplitWatchDB.charBindings = SplitWatchDB.charBindings or {}
@@ -189,25 +220,45 @@ function SplitW:SetWeight(name, value)
     end
 end
 
-function SplitW:GetEffectiveWeight(entry)
+-- Gives every entry the scores the split uses: entry.dmgScore and
+-- entry.healScore. Players the source knows get their live number. The others
+-- get the average of the known ones, scaled by their manual weight: a raw
+-- weight of 50 next to a 2M DPS would count as zero.
+-- Returns true when the source knows nobody in this raid.
+function SplitW:AssignScores(roster)
     local db = SplitW:GetDB()
-    if db.dpsSource ~= "MANUAL" and SplitW.DPSSource and SplitW.DPSSource.GetDPS then
-        local v = SplitW.DPSSource:GetDPS(entry.name)
-        if v and v > 0 then return v end
+    local source = SplitW.DPSSource
+    local live = source and source:Resolve() ~= "MANUAL"
+    local default = db.weightDefault or 50
+    local anyKnown = false
+
+    local function assign(list, field, getter)
+        local sum, known = 0, 0
+        for _, e in ipairs(list) do
+            e[field] = live and source[getter](source, e.name) or nil
+            if e[field] then sum, known = sum + e[field], known + 1 end
+        end
+        if known > 0 then anyKnown = true end
+        for _, e in ipairs(list) do
+            if not e[field] then
+                local weight = self:GetWeight(e.name) or default
+                e[field] = known > 0 and (sum / known) * (weight / default) or weight
+            end
+        end
     end
-    return self:GetWeight(entry.name) or db.weightDefault or 50
+    assign(roster.healers, "healScore", "GetHPS")
+    assign(roster.dps,     "dmgScore",  "GetDPS")
+    return live and not anyKnown and roster.raid > 0 and not SplitW.Roster:IsTestMode()
 end
 
--- Effective HPS for healer balancing. Returns the live HPS from the active
--- damage-meter source, or falls back to the manual per-player weight (which
--- doubles as a generic strength score in the absence of healing data).
-function SplitW:GetEffectiveHPS(entry)
-    local db = SplitW:GetDB()
-    if db.dpsSource ~= "MANUAL" and SplitW.DPSSource and SplitW.DPSSource.GetHPS then
-        local v = SplitW.DPSSource:GetHPS(entry.name)
-        if v and v > 0 then return v end
-    end
-    return self:GetWeight(entry.name) or db.weightDefault or 50
+-- Computes a split from the current roster and makes it the proposed one.
+function SplitW:ComputeSplit()
+    if SplitW.DPSSource then SplitW.DPSSource:Invalidate() end
+    local split = SplitW.Splitter:Compute(SplitW.Roster:Scan())
+    SplitW:GetDB().lastSplit = split
+    SplitW._rosterDirty, SplitW._dataDirty = false, false
+    SplitW:UpdateBroker()
+    return split
 end
 
 -- ============================================================
@@ -246,6 +297,7 @@ end
 local PRESET_KEYS = {
     "constraintBR", "constraintLust", "constraintMR",
     "constraintMassDisp", "constraintDecurse",
+    "constraintExternal", "constraintSoak",
     "dpsSource",
 }
 
@@ -296,7 +348,6 @@ end
 SplitW.BUILTIN_PRESETS = {
     ["Spirit Kings (MoP)"] = {
         config = {
-            dpsSource          = "DETAILS",
             constraintBR       = true,
             constraintLust     = true,
             constraintMR       = true,    -- Pinning Spear melee dispatch + Volley ranged
@@ -309,7 +360,6 @@ SplitW.BUILTIN_PRESETS = {
     },
     ["Lei Shen (MoP)"] = {
         config = {
-            dpsSource          = "DETAILS",
             constraintBR       = true,
             constraintLust     = true,
             constraintMR       = true,    -- Static Shock chains target ranged
@@ -322,7 +372,6 @@ SplitW.BUILTIN_PRESETS = {
     },
     ["Council of Elders (MoP)"] = {
         config = {
-            dpsSource          = "DETAILS",
             constraintBR       = true,
             constraintLust     = true,
             constraintMR       = false,
@@ -335,7 +384,6 @@ SplitW.BUILTIN_PRESETS = {
     },
     ["Conclave of Wind"] = {
         config = {
-            dpsSource          = "DETAILS",
             constraintBR       = true,
             constraintLust     = true,
             constraintMR       = true,    -- platforms favour ranged sticky positioning
@@ -370,31 +418,29 @@ end
 SLASH_SPLITWATCH1 = "/splitw"
 SLASH_SPLITWATCH2 = "/splitwatch"
 SlashCmdList["SPLITWATCH"] = function(msg)
-    msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    -- Only the command word is lowercased: player and preset names keep their case.
+    msg = (msg or ""):gsub("^%s+", ""):gsub("%s+$", "")
     local cmd, arg = msg:match("^(%S+)%s*(.*)$")
-    if msg == "" or msg == "config" or msg == "options" then
+    cmd = cmd and cmd:lower()
+    if not cmd or cmd == "config" or cmd == "options" then
         if SplitW.ToggleOptions then SplitW:ToggleOptions() end
         return
     end
     if cmd == "preview" then
-        local roster = SplitW.Roster:Scan()
-        local split  = SplitW.Splitter:Compute(roster)
-        SplitW:GetDB().lastSplit = split
-        if SplitW.ToggleOptions and not (SplitW._panel and SplitW._panel:IsShown()) then
-            SplitW:ToggleOptions()
-        end
-        if SplitW.RefreshAll then SplitW:RefreshAll() end
+        SplitW:ShowPreview()
     elseif cmd == "apply" then
-        if SplitW.Apply then SplitW.Apply:Run() end
+        SplitW.Apply:Request()
     elseif cmd == "test" then
-        if SplitW.Roster then SplitW.Roster:SetTestMode(arg ~= "off") end
-        local r = SplitW.Roster:Scan()
-        local s = SplitW.Splitter:Compute(r)
-        SplitW:GetDB().lastSplit = s
+        local on = arg:lower() ~= "off"
+        SplitW.Roster:SetTestMode(on)
+        if on then SplitW:ComputeSplit() end
         if SplitW.RefreshAll then SplitW:RefreshAll() end
-        print("|cffffd100SplitWatch:|r " .. (arg == "off" and L["test mode off"] or L["test mode on (20 simulated members)"]))
+        print("|cffffd100SplitWatch:|r " .. (on
+            and format(L["Test mode ON (%d simulated)"], SplitW.Roster:GetTestSize())
+            or L["test mode off"]))
     elseif cmd == "preset" then
         local sub, rest = arg:match("^(%S+)%s*(.*)$")
+        sub = sub and sub:lower()
         if sub == "save" and rest and rest ~= "" then
             if SplitW:SavePreset(rest) then
                 print("|cffffd100SplitWatch:|r " .. format(L["preset saved: %s"], rest))
@@ -423,30 +469,38 @@ SlashCmdList["SPLITWATCH"] = function(msg)
         end
     elseif cmd == "lock" then
         local subname, team = arg:match("^(%S+)%s*(.*)$")
-        if subname == "clear" then
-            SplitW:ClearLocks()
-            print("|cffffd100SplitWatch:|r " .. L["all locks cleared"])
-        elseif subname and (team == "A" or team == "B") then
-            SplitW:SetLock(subname, team)
-            print("|cffffd100SplitWatch:|r " .. format(L["locked %s → %s"], subname, team))
-        elseif subname and (team == "" or team == "free") then
-            SplitW:SetLock(subname, nil)
-            print("|cffffd100SplitWatch:|r " .. format(L["unlocked %s"], subname))
+        team = team and team:upper() or ""
+        if subname and subname:lower() == "clear" and team == "" then
+            StaticPopup_Show("SPLITWATCH_CONFIRM_CLEAR_LOCKS")
+        elseif subname and (team == "A" or team == "B" or team == "" or team == "FREE") then
+            local lock = (team == "A" or team == "B") and team or nil
+            local name = SplitW.Roster:FindName(subname) or subname
+            SplitW:SetLock(name, lock)
+            if SplitW.RefreshAll then SplitW:RefreshAll() end
+            print("|cffffd100SplitWatch:|r " .. (lock
+                and format(L["locked %s → %s"], name, lock)
+                or format(L["unlocked %s"], name)))
         else
             print("|cffffd100SplitWatch:|r " .. L["usage: /splitw lock <name> A|B|free  |  /splitw lock clear"])
         end
     elseif cmd == "dps" or cmd == "debug" then
         -- Dump what the active source returns + how it matches the roster.
         -- Useful when DPS/HPS values don't show up in the preview as expected.
-        local src = SplitW:GetDB().dpsSource or "?"
-        print(string.format("|cffffd100SplitWatch debug:|r source=%s available=%s",
-            src, tostring(SplitW.DPSSource and SplitW.DPSSource:IsAvailable(src))))
+        SplitW.DPSSource:Invalidate()
+        SplitW.DPSSource._lastError = nil
+        print(string.format("|cffffd100SplitWatch debug:|r chosen=%s used=%s blizzard=%s locked=%s",
+            tostring(SplitW:GetDB().dpsSource), SplitW.DPSSource:Resolve(),
+            tostring(SplitW.DPSSource:IsAvailable("BLIZZARD")),
+            tostring(SplitW.DPSSource._blizzardLocked)))
         local list = SplitW.DPSSource and SplitW.DPSSource:ListActors() or {}
         print(string.format("  ListActors → %d actors:", #list))
         for i, a in ipairs(list) do
             print(string.format("    %d. name=%s class=%s dps=%s hps=%s",
                 i, tostring(a.name), tostring(a.class), tostring(a.dps), tostring(a.hps)))
             if i >= 20 then print("    ..."); break end
+        end
+        if SplitW.DPSSource._lastError then
+            print("  error: " .. tostring(SplitW.DPSSource._lastError))
         end
         local roster = SplitW.Roster:Scan()
         print(string.format("  Roster (%d members):", roster.raid))
@@ -466,47 +520,84 @@ SlashCmdList["SPLITWATCH"] = function(msg)
                 tostring(SplitW.DPSSource:GetHPS(e.name))))
         end
     elseif cmd == "reset" then
-        SplitWatchDB = nil
-        ReloadUI()
+        StaticPopup_Show("SPLITWATCH_CONFIRM_RESET_ALL")
     else
         print("|cffffd100SplitWatch:|r " .. L["commands:"])
         print("  /splitw            - " .. L["open options"])
         print("  /splitw preview    - " .. L["compute and show split preview"])
         print("  /splitw apply      - " .. L["apply the current split via SetRaidSubgroup"])
-        print("  /splitw test [off] - " .. L["toggle simulated 20-man roster"])
+        print("  /splitw test [off] - " .. L["toggle a simulated raid"])
         print("  /splitw lock <name> A|B|free  - " .. L["pin a player to a team"])
         print("  /splitw preset save|load|delete <name> | list - " .. L["manage saved presets"])
+        print("  /splitw dps        - " .. L["show what the DPS source returns"])
         print("  /splitw reset      - " .. L["reset all settings + reload"])
     end
 end
 
 -- ============================================================
--- MINIMAP ICON
+-- BROKER (LibDataBroker) + MINIMAP ICON (LibDBIcon)
+-- One data object feeds every place: the minimap button, the broker bars
+-- (their text shows the current split), and the game's own addon menu on the
+-- clients that have one (retail, Forever).
 -- ============================================================
+local broker
+
+-- "A 10 / B 10", in orange when the raid changed since the compute.
+local function brokerText()
+    local split = SplitW:GetDB().lastSplit
+    if not split then return L["no split"] end
+    local text = format("A %d / B %d", #split.teamA, #split.teamB)
+    if SplitW._rosterDirty or SplitW._dataDirty then
+        text = "|cffff8855" .. text .. "|r"
+    end
+    return text
+end
+
+function SplitW:UpdateBroker()
+    if broker then broker.text = brokerText() end
+end
+
+local function brokerTooltip(tip)
+    tip:AddLine("|cffffd100SplitWatch|r")
+    tip:AddLine(L["Proposed split"] .. ": " .. brokerText(), 1, 1, 1)
+    if SplitW._rosterDirty then
+        tip:AddLine(L["Roster changed since last compute."], 1, 0.53, 0.33)
+    elseif SplitW._dataDirty then
+        tip:AddLine(L["New fight data since last compute."], 1, 0.53, 0.33)
+    end
+    tip:AddLine(L["Active source"] .. ": " .. SplitW.DPSSource:ActiveSourceLabel(), 1, 1, 1)
+    tip:AddLine(" ")
+    tip:AddLine("|cffaaaaaa" .. L["left-click: options"] .. "|r")
+    tip:AddLine("|cffaaaaaa" .. L["shift + left-click: compute and preview"] .. "|r")
+    tip:AddLine("|cffaaaaaa" .. L["right-click: apply current split"] .. "|r")
+end
+
 function SplitW:RegisterMinimapIcon()
-    if SplitW._minimapRegistered then return end
-    local LDB  = LibStub and LibStub("LibDataBroker-1.1", true)
-    local Icon = LibStub and LibStub("LibDBIcon-1.0", true)
-    if not LDB or not Icon then return end
-    local broker = LDB:NewDataObject("SplitWatch", {
-        type = "launcher",
-        text = "SplitWatch",
-        icon = "Interface\\AddOns\\SplitWatch\\Media\\logo.tga",
+    if broker then return end
+    local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
+    if not LDB then return end
+    broker = LDB:NewDataObject("SplitWatch", {
+        type  = "data source",
+        label = "SplitWatch",
+        text  = brokerText(),
+        icon  = "Interface\\AddOns\\SplitWatch\\Media\\logo.tga",
         OnClick = function(_, button)
             if button == "RightButton" then
-                if SplitW.Apply then SplitW.Apply:Run() end
+                SplitW.Apply:Request()
+            elseif IsShiftKeyDown() then
+                SplitW:ShowPreview()
             else
-                if SplitW.ToggleOptions then SplitW:ToggleOptions() end
+                SplitW:ToggleOptions()
             end
         end,
-        OnTooltipShow = function(tip)
-            tip:AddLine("|cffffd100SplitWatch|r")
-            tip:AddLine("|cffaaaaaa" .. L["left-click: options"] .. "|r")
-            tip:AddLine("|cffaaaaaa" .. L["right-click: apply current split"] .. "|r")
-        end,
+        OnTooltipShow = brokerTooltip,
     })
-    Icon:Register("SplitWatch", broker, SplitWatchDB.minimap)
-    SplitW._minimapRegistered = true
+    local Icon = LibStub("LibDBIcon-1.0", true)
+    if Icon and broker then
+        local settings = SplitWatchDB.minimap
+        if settings.showInCompartment == nil then settings.showInCompartment = true end
+        Icon:Register("SplitWatch", broker, settings)
+    end
 end
 
 function SplitW:ToggleMinimapIcon(show)
@@ -538,14 +629,25 @@ init:SetScript("OnEvent", function(_, event)
         local v = C_AddOns and C_AddOns.GetAddOnMetadata(addonName, "Version") or "?"
         print(format(L["|cffffd100SplitWatch|r v%s loaded — type |cffffff00/splitw|r for options"], v))
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if SplitW.Apply and SplitW.Apply.OnCombatEnd then SplitW.Apply:OnCombatEnd() end
-    elseif event == "GROUP_ROSTER_UPDATE" then
-        -- Mark the current split as potentially stale. The Aperçu tab shows
-        -- a banner inviting the RL to Recompute; we don't auto-recompute
-        -- (RL decides when to commit a new split).
-        if SplitW:GetDB().lastSplit then
-            SplitW._rosterDirty = true
+        SplitW.Apply:OnCombatEnd()
+        -- The meters close their last segment just after combat ends.
+        C_Timer.After(1, function()
+            SplitW.DPSSource:Invalidate()
+            local db = SplitW:GetDB()
+            if db.autoRefresh and db.lastSplit then SplitW._dataDirty = true end
+            SplitW:UpdateBroker()
             if SplitW.RefreshAll then SplitW:RefreshAll() end
+        end)
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        -- Flag the split as outdated when someone joined, left or changed role.
+        -- Moves between subgroups (our own Apply included) don't count. The
+        -- raid leader decides when to recompute.
+        local split = SplitW:GetDB().lastSplit
+        if split then
+            SplitW._rosterDirty = split.signature
+                ~= SplitW.Roster:Signature(SplitW.Roster:Scan())
+            SplitW:UpdateBroker()
         end
+        if SplitW.RefreshAll then SplitW:RefreshAll() end
     end
 end)

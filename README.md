@@ -9,6 +9,7 @@
   [![Wago](https://img.shields.io/badge/Wago-SplitWatch-b371ff)](https://addons.wago.io/addons/splitwatch)
   [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
   ![WoW Version](https://img.shields.io/badge/WoW-12.0%20Midnight-blue)
+  ![WoW Forever](https://img.shields.io/badge/WoW-Forever%201.60-green)
   ![MoP Classic](https://img.shields.io/badge/Classic-MoP%205.5-purple)
   ![Standalone](https://img.shields.io/badge/Deps-0%20required-brightgreen)
 </div>
@@ -17,17 +18,17 @@
 
 > [!TIP]
 > **Sources de poids disponibles :**
-> - **Details! / Recount / Skada** — DPS + HPS live (le plus précis, recommandé)
-> - **Item Level (inspect)** — pas besoin d'addon tiers, utilise l'API Blizzard `NotifyInspect`. Inspecte chaque membre du raid (~1.5s par joueur, portée 28y)
-> - **Manuel** — sliders 1–100 par joueur sur l'onglet **Joueurs**
->
-> Si aucun damage meter n'est chargé, le mode **Item Level** est un excellent fallback sans dépendance — il classe les joueurs par stuff plutôt que par performance, mais reste bien plus informatif que des poids manuels uniformes.
+> - **Compteur de dégâts Blizzard** (par défaut) — DPS + HPS du compteur intégré au jeu, sans aucun addon
+> - **Automatique** — le compteur Blizzard, puis Details!, Recount ou Skada s'il n'a aucune donnée
+> - **Details! / Recount / Skada** — DPS + HPS lus dans ces addons
+> - **Item Level (inspect)** — inspecte chaque membre du raid (~1.5s par joueur, portée 28y)
+> - **Manuel** — sliders 1–100 par joueur sur l'onglet **Composition**
 
 ## What it does
 
 SplitWatch reads your raid roster, runs a snake-distribution algorithm balanced across **tanks, healers (by HPS) and DPS (by damage)**, then applies optional **team-composition constraints** (battle-rez per team, Bloodlust per team, melee/ranged ratio, dispels…), and finally reassigns subgroups in one click via `SetRaidSubgroup`. Made for split-mechanic boss fights — Spirit Kings (MoP), and any other encounter that asks the raid to fight as two halves.
 
-**0 required addons** — SplitWatch works standalone. Details!, Recount, and Skada are optional integrations: when loaded, the algorithm reads live DPS+HPS from them. Item Level mode uses Blizzard's inspect API for a zero-dependency stat-based ranking.
+**0 required addons** — SplitWatch works standalone. DPS and HPS come from the game's own damage meter. Details!, Recount, and Skada are optional integrations: pick one in the Setup tab to use its numbers instead. Item Level mode uses Blizzard's inspect API for a zero-dependency stat-based ranking.
 
 **Sister addon to [BossWatch](https://github.com/Timikana/BossWatch) and TankWatch** — shares side-tab navigation, gold-accent UI, and the family colour palette. Click between the three from the left edge of any panel.
 
@@ -50,20 +51,21 @@ SplitWatch reads your raid roster, runs a snake-distribution algorithm balanced 
 - **Broadcast on Apply** — optionally auto-post the team rosters to chat (RAID / RAID_WARNING / PARTY / SAY) when a split is applied, so the raid sees who's on what team.
 - **Per-player tooltips** on Preview team rows — hover a name to see class, role, DPS, HPS, manual weight, and lock status at a glance.
 - **10-to-40 man support** — subgroups assigned dynamically (1 vs 2 / 1+2 vs 3+4 / 1+2+3 vs 4+5+6 / 1+2+3+4 vs 5+6+7+8)
-- **Five weight sources** — Details!, Recount, Skada, Item Level (inspect), Manual sliders. Unavailable sources are greyed out and disabled in the dropdown.
+- **Seven weight sources** — Blizzard damage meter (default), Automatic, Details!, Recount, Skada, Item Level (inspect), Manual sliders. Unavailable sources are greyed out and disabled in the dropdown.
 - **Live source preview** — verify your damage meter is feeding data **before** computing a split; shows live DPS/HPS values for every roster member (or for all tracked actors when solo)
 - **Before / after preview** — see each team's tank count, healer count, DPS count, total DPS score and total HPS score before applying. Per-player suffix (`[ilvl 432]` or `[245.6k]`) next to each name.
-- **Permission-gated Apply** — only leader/assistant can mass-move; combat-locked `SetRaidSubgroup` calls deferred until `PLAYER_REGEN_ENABLED`
+- **Permission-gated Apply** — only leader/assistant can mass-move. Swaps players when a group is full, checks that every move really happened, waits during combat, and lists anyone it could not move
 - **Resizable options panel** — drag the bottom-right grip; size + position persisted account-wide and clamped to current screen at load
 - **Tabbed options panel** with collapsible sections, per-section reset button, page-level scrolling, Escape-to-close
-- Built-in **test mode** (simulated 20-man roster) to preview the UI without a real raid
-- **Multi-toc** — single zip installs on Retail 12.x AND MoP Classic 5.5
+- **Broker support** — minimap button, addon menu (Retail, Forever), and broker bars such as Titan Panel or ChocolateBar showing the current split
+- Built-in **test mode** (simulated 10-40 man roster) to preview the UI without a real raid
+- **Multi-client** — a single zip installs on Retail 12.x, WoW Forever AND MoP Classic 5.5
 
 ## Installation
 
 ### Manual
 1. Download the latest release from the [Releases page](https://github.com/Timikana/SplitWatch/releases)
-2. Extract the `SplitWatch` folder into `World of Warcraft/_retail_/Interface/AddOns/` (or `_classic_/Interface/AddOns/` for MoP Classic)
+2. Extract the `SplitWatch` folder into `World of Warcraft/_retail_/Interface/AddOns/` (`_forever_/Interface/AddOns/` for WoW Forever, `_classic_/Interface/AddOns/` for MoP Classic)
 3. Restart WoW or `/reload`
 
 ## Slash commands
@@ -78,6 +80,7 @@ SplitWatch reads your raid roster, runs a snake-distribution algorithm balanced 
 | `/splitw lock clear` | Remove every active lock |
 | `/splitw preset save\|load\|delete <name>` | Manage named presets (constraints + locks + DPS source) |
 | `/splitw preset list` | List saved presets |
+| `/splitw dps` | Show what the DPS source returns (troubleshooting) |
 | `/splitw reset` | Wipe all settings and reload the UI |
 
 `/splitwatch` is available as an alias for `/splitw`.
@@ -86,7 +89,7 @@ SplitWatch reads your raid roster, runs a snake-distribution algorithm balanced 
 
 Open with `/splitw`. Tabs:
 
-- **Réglages (Setup)** — general toggles (minimap icon, confirm-before-apply, summary-on-apply, auto-refresh, **broadcast on apply** with channel picker), DPS source picker with **live preview** + Item Level scanner button, permission status, **Presets** section (editbox + Save + scrollable list with Load / Delete per row)
+- **Réglages (Setup)** — general toggles (minimap icon, confirm-before-apply, summary-on-apply, offer to recompute after combat, **broadcast on apply** with channel picker), DPS source picker with **live preview** + Item Level scanner button, permission status, **Presets** section (editbox + Save + scrollable list with Load / Delete per row)
 - **Composition** — team-composition **Constraints** (5 toggles), **Active locks** viewer (lists pinned players with Free buttons + Clear all), per-player Manual weight sliders (1–100)
 - **Aperçu (Preview)** — Compute / Apply / Toggle test buttons, source-used line, Before/After stats blocks, Team A / Team B columns with **right-click lock menu + hover tooltip** per row, vertical separator, warnings panel
 - **À propos (About)** — logo + version + author, slash commands list, panel opacity slider, reset window position, full changelog
@@ -97,20 +100,23 @@ Open with `/splitw`. Tabs:
 2. **Healers** sorted by HPS descending, snake-distributed (each healer goes to whichever team has the lower healing score so far)
 3. **DPS** sorted by damage descending, snake-distributed the same way
 4. **Size rebalance**: if |#A − #B| > 1, the weakest DPS migrates to the smaller team until the gap is ≤ 1
-5. **Constraint pass**: for each enabled constraint, if one team lacks a matching class, swap the closest-score DPS pair to satisfy the rule. The melee/ranged equaliser swaps melee↔ranged DPS until counts differ by ≤ 1.
+5. **Constraint pass**: for each enabled constraint, if one team lacks a matching class, swap the closest-score DPS pair to satisfy the rule, without breaking a rule already met. The melee/ranged equaliser swaps melee↔ranged DPS until counts differ by ≤ 1.
 
-Apply pushes everyone to their target subgroup with a 150 ms throttle. If you're in combat, the queue waits for `PLAYER_REGEN_ENABLED` (Blizzard combat-locks `SetRaidSubgroup` since patch 4.0.1).
+Apply then moves one player at a time: it re-reads the raid, moves a player into a group with room or swaps two players when the group is full, and waits for the server to confirm before the next move. During combat it pauses and resumes afterwards (Blizzard combat-locks these calls since patch 4.0.1).
+
+On WoW Forever the Bloodlust rule is off, because there is no raid-wide Bloodlust there.
 
 ## Optional integrations
 
 | Addon | What it provides |
 |---|---|
 | [Details!](https://www.curseforge.com/wow/addons/details) | Live DPS + HPS via `combat:GetActorList(1 / 2)` |
-| [Recount](https://www.curseforge.com/wow/addons/recount) | Live DPS + HPS via `Recount.db2.combats[cur].Fight` |
-| [Skada](https://www.curseforge.com/wow/addons/skada) | Live DPS + HPS via `Skada.current.players` |
+| [Recount](https://www.curseforge.com/wow/addons/recount) | DPS + HPS via `Recount.db2.combatants[name].Fights` |
+| [Skada](https://www.curseforge.com/wow/addons/skada) | DPS + HPS via its own sets on older builds, via the Blizzard meter on current ones |
+| Blizzard damage meter | DPS + HPS via `C_DamageMeter` — built-in, no third-party addon needed |
 | Blizzard inspect API | Average item level via `NotifyInspect` + `C_PaperDollInfo.GetInspectItemLevel` — built-in, no third-party addon needed |
 
-Without any of the above, the algorithm uses the per-player weight sliders on the Joueurs tab (default value 50 / 100).
+Players without data get the average of their role, scaled by their weight slider on the Composition tab (default value 50 / 100). With no data at all, the sliders alone are used.
 
 ## Localization
 
@@ -141,5 +147,5 @@ Found a bug or want to suggest a feature? Open an issue on the [issue tracker](h
 ---
 
 <div align="center">
-  Made with ❤ for the WoW Midnight + Mists Classic community.
+  Made with ❤ for the WoW Midnight, Forever and Mists Classic community.
 </div>

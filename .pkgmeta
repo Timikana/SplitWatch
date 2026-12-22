@@ -21,6 +21,7 @@ externals:
 
 ignore:
   - .gitignore
+  - .luacheckrc
   - .github
   - README.md
   - LICENSE

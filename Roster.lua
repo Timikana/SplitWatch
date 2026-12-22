@@ -4,7 +4,7 @@ SplitW.Roster = SplitW.Roster or {}
 local Roster = SplitW.Roster
 
 -- ============================================================
--- TEST MODE (simulated 20-man for UI testing without a raid)
+-- TEST MODE (simulated 10-40 man raid for UI testing)
 -- ============================================================
 Roster._testMode = false
 
@@ -73,7 +73,14 @@ local function targetComposition(size)
 end
 
 function Roster:SetTestMode(on)
-    self._testMode = on and true or false
+    on = on and true or false
+    -- A split made from simulated players must never reach a real raid.
+    if on ~= self._testMode then
+        SplitW:GetDB().lastSplit = nil
+        SplitW._rosterDirty, SplitW._dataDirty = false, false
+    end
+    self._testMode = on
+    SplitW:UpdateBroker()
 end
 
 function Roster:IsTestMode()
@@ -82,7 +89,8 @@ end
 
 -- ============================================================
 -- SCAN
--- Returns { tanks = {...}, healers = {...}, dps = {...}, raid = N }
+-- Returns { tanks = {...}, healers = {...}, dps = {...}, raid = N, noRole = N }
+-- noRole counts the players without any assigned role; they are listed as DPS.
 -- Each entry: { name, raidIndex, subgroup, class, role, weight }
 -- ============================================================
 function Roster:GetTestSize()
@@ -93,7 +101,7 @@ function Roster:GetTestSize()
 end
 
 function Roster:Scan()
-    local out = { tanks = {}, healers = {}, dps = {}, raid = 0 }
+    local out = { tanks = {}, healers = {}, dps = {}, raid = 0, noRole = 0 }
 
     if self._testMode then
         local size = self:GetTestSize()
@@ -124,11 +132,19 @@ function Roster:Scan()
     if out.raid == 0 or not IsInRaid() then return out end
 
     for i = 1, out.raid do
-        local name, _, subgroup, _, _, fileName, _, online, _, _, _, combatRole = GetRaidRosterInfo(i)
+        local name, _, subgroup, _, _, fileName, _, online, _, raidRole, _, combatRole = GetRaidRosterInfo(i)
         if name then
             local r = combatRole
+            if not r or r == "NONE" then r = UnitGroupRolesAssigned("raid" .. i) end
             if not r or r == "NONE" then
-                r = UnitGroupRolesAssigned("raid" .. i) or "DAMAGER"
+                -- Classic and Forever raids often skip role assignment. The
+                -- main tank flag of the raid window is the next best thing.
+                if raidRole == "MAINTANK" then
+                    r = "TANK"
+                else
+                    r = "DAMAGER"
+                    out.noRole = out.noRole + 1
+                end
             end
             local entry = {
                 name      = name,
@@ -154,4 +170,46 @@ function Roster:Scan()
         end
     end
     return out
+end
+
+-- Every raid member with their live subgroup, unnamed ones included (a player
+-- whose data isn't loaded yet still takes a slot).
+function Roster:Positions()
+    local out = {}
+    if not IsInRaid() then return out end
+    for i = 1, GetNumGroupMembers() or 0 do
+        local name, _, subgroup = GetRaidRosterInfo(i)
+        if subgroup then
+            out[#out + 1] = { name = name or ("raid" .. i), raidIndex = i, subgroup = subgroup }
+        end
+    end
+    return out
+end
+
+-- Who is in the raid and with which role. Subgroups are left out on purpose:
+-- moving players around doesn't make a split outdated.
+function Roster:Signature(roster)
+    local parts = {}
+    for _, list in ipairs({ roster.tanks, roster.healers, roster.dps }) do
+        for _, e in ipairs(list) do parts[#parts + 1] = e.name .. ":" .. e.role end
+    end
+    table.sort(parts)
+    return table.concat(parts, ";")
+end
+
+-- Exact name of a raid member from what a user typed: any case, realm optional.
+function Roster:FindName(typed)
+    typed = typed:lower()
+    local roster, found = self:Scan(), nil
+    for _, list in ipairs({ roster.tanks, roster.healers, roster.dps }) do
+        for _, e in ipairs(list) do
+            local n = e.name:lower()
+            if n == typed then return e.name end
+            if n:match("^([^-]+)") == typed then
+                if found then return nil end   -- two players share this name
+                found = e.name
+            end
+        end
+    end
+    return found
 end

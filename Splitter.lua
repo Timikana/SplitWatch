@@ -3,15 +3,10 @@ local addonName, SplitW = ...
 SplitW.Splitter = SplitW.Splitter or {}
 local Splitter = SplitW.Splitter
 
--- Resolve the effective weight for an entry, going through DPSSource when
--- the user picked an automatic source. Manual mode = the per-name slider.
-local function resolveDmgWeight(entry)
-    return SplitW:GetEffectiveWeight(entry) or 50
-end
-
-local function resolveHealWeight(entry)
-    return SplitW:GetEffectiveHPS(entry) or 50
-end
+-- Scores are computed once per split by SplitW:AssignScores: reading the meter
+-- inside a sort comparator could return different values between two calls.
+local function resolveDmgWeight(entry)  return entry.dmgScore  or 50 end
+local function resolveHealWeight(entry) return entry.healScore or 50 end
 
 -- ============================================================
 -- CONSTRAINT DEFINITIONS — keyed into SplitW:GetDB().constraint*.
@@ -26,8 +21,9 @@ Splitter.CONSTRAINTS = {
       classes = { DRUID = true, DEATHKNIGHT = true, WARLOCK = true } },
     -- Lust givers: Shaman (Heroism/BL), Mage (Time Warp), Hunter (Primal Rage,
     -- BM-only), Evoker (Fury of the Aspects). Hunter included as approximate;
-    -- toggle off if your hunters are MM/Survival.
-    { dbKey = "constraintLust",     id = "LUST",
+    -- toggle off if your hunters are MM/Survival. WoW Forever has no raid-wide
+    -- Bloodlust: the shaman version is a personal cooldown there.
+    { dbKey = "constraintLust",     id = "LUST", notOnForever = true,
       classes = { SHAMAN = true, MAGE = true, HUNTER = true, EVOKER = true } },
     -- Mass Dispel: Priest (any spec).
     { dbKey = "constraintMassDisp", id = "MASS_DISPEL",
@@ -35,8 +31,9 @@ Splitter.CONSTRAINTS = {
     -- Decurse (Curse removal): Mage (Remove Curse), Druid (Remove Corruption),
     -- Shaman (Cleanse Spirit). Monk Detox handles Magic + Disease, NOT Curse.
     -- Paladin Cleanse Toxins handles Poison + Disease, NOT Curse.
+    -- On WoW Forever shamans only cure poison and disease.
     { dbKey = "constraintDecurse",  id = "DECURSE",
-      classes = { MAGE = true, DRUID = true, SHAMAN = true } },
+      classes = { MAGE = true, DRUID = true, SHAMAN = not SplitW.IS_FOREVER or nil } },
     -- External tank CDs: Paladin (BoP / BoSac / LoH), Priest (Pain Sup / GS),
     -- Druid (Ironbark), Monk (Life Cocoon). All require a healer spec; we
     -- filter by entry.role = "HEALER" so a Ret Pala / Shadow Priest / Boomkin
@@ -50,6 +47,13 @@ Splitter.CONSTRAINTS = {
     { dbKey = "constraintSoak",     id = "SOAK",
       classes = { PALADIN = true, MAGE = true, HUNTER = true } },
 }
+
+function Splitter:IsConstraintAvailable(dbKey)
+    for _, c in ipairs(self.CONSTRAINTS) do
+        if c.dbKey == dbKey then return not (c.notOnForever and SplitW.IS_FOREVER) end
+    end
+    return true
+end
 
 -- Class → default attack range (approximate; the most common DPS spec).
 -- An entry can override this by setting entry.attackRange directly (e.g.
@@ -107,6 +111,10 @@ function Splitter:Compute(roster)
     applyLockTag(roster.tanks)
     applyLockTag(roster.healers)
     applyLockTag(roster.dps)
+
+    local noData = SplitW:AssignScores(roster)
+    if noData then table.insert(warnings, "NO_DATA") end
+    if (roster.noRole or 0) > 0 then table.insert(warnings, "NO_ROLE") end
 
     -- Tanks: respect lock first, otherwise place on whichever team has
     -- FEWER tanks so far (tie → A). This guarantees an even split when
@@ -219,13 +227,32 @@ function Splitter:Compute(roster)
     -- Swap candidates with similar DPS scores so the balance doesn't tank.
     local db = SplitW:GetDB()
 
+    -- Constraints already met. A later swap must not undo them.
+    local satisfied = {}
+    local function swapKeeps(teamX, i, teamY, j, extra)
+        teamX[i], teamY[j] = teamY[j], teamX[i]
+        local ok = true
+        local function holds(c)
+            return teamHasClass(A, c.classes, c.requireRole) and teamHasClass(B, c.classes, c.requireRole)
+        end
+        for _, c in ipairs(satisfied) do
+            if not holds(c) then ok = false; break end
+        end
+        if ok and extra and not holds(extra) then ok = false end
+        teamX[i], teamY[j] = teamY[j], teamX[i]
+        return ok
+    end
+
     -- Swap a DPS entry of (sourceTeam, lookingForClasses) with a DPS entry
     -- in (lackingTeam) that does NOT match the classes. Pick the swap that
     -- minimises |scoreA - scoreB| change.
     local function ensurePresence(constraint)
         local hasA = teamHasClass(A, constraint.classes, constraint.requireRole)
         local hasB = teamHasClass(B, constraint.classes, constraint.requireRole)
-        if hasA and hasB then return true end
+        if hasA and hasB then
+            satisfied[#satisfied + 1] = constraint
+            return true
+        end
         if not hasA and not hasB then
             table.insert(warnings, "CONSTRAINT_MISSING_" .. constraint.id)
             return false
@@ -237,6 +264,10 @@ function Splitter:Compute(roster)
         -- swap must move a player of THAT role between teams. Default to DPS
         -- swaps for pure-class constraints.
         local swapRole     = constraint.requireRole or "DAMAGER"
+        -- A healer swap changes the healing balance, a DPS swap the damage one.
+        local healerSwap   = swapRole == "HEALER"
+        local weightOf     = healerSwap and resolveHealWeight or resolveDmgWeight
+        local gap          = healerSwap and (healSumA - healSumB) or (sumA - sumB)
         local bestI, bestJ, bestDelta
         for i, candidate in ipairs(source) do
             if candidate.role == swapRole and constraint.classes[candidate.class]
@@ -245,12 +276,12 @@ function Splitter:Compute(roster)
                     if target.role == swapRole
                        and not constraint.classes[target.class]
                        and not target.locked then
-                        local wc = resolveDmgWeight(candidate)
-                        local wt = resolveDmgWeight(target)
-                        -- Score delta on `lacking`: gains wc, loses wt → +(wc-wt)
-                        local delta = math.abs((sumA - sumB)
-                            + (lackingIsA and (wc - wt) or -(wc - wt)))
-                        if not bestDelta or delta < bestDelta then
+                        -- `lacking` gains the candidate and loses the target,
+                        -- the other team the opposite: the gap moves by twice that.
+                        local diff = 2 * (weightOf(candidate) - weightOf(target))
+                        local delta = math.abs(gap + (lackingIsA and diff or -diff))
+                        if (not bestDelta or delta < bestDelta)
+                           and swapKeeps(source, i, lacking, j, constraint) then
                             bestDelta, bestI, bestJ = delta, i, j
                         end
                     end
@@ -264,17 +295,19 @@ function Splitter:Compute(roster)
         local cand, targ = source[bestI], lacking[bestJ]
         source[bestI], lacking[bestJ] = targ, cand
         cand.team, targ.team = (lackingIsA and "A" or "B"), (lackingIsA and "B" or "A")
-        local wc, wt = resolveDmgWeight(cand), resolveDmgWeight(targ)
-        if lackingIsA then
-            sumA = sumA + (wc - wt); sumB = sumB + (wt - wc)
+        local diff = weightOf(cand) - weightOf(targ)
+        if not lackingIsA then diff = -diff end
+        if healerSwap then
+            healSumA, healSumB = healSumA + diff, healSumB - diff
         else
-            sumB = sumB + (wc - wt); sumA = sumA + (wt - wc)
+            sumA, sumB = sumA + diff, sumB - diff
         end
+        satisfied[#satisfied + 1] = constraint
         return true
     end
 
     for _, c in ipairs(Splitter.CONSTRAINTS) do
-        if db[c.dbKey] then ensurePresence(c) end
+        if db[c.dbKey] and self:IsConstraintAvailable(c.dbKey) then ensurePresence(c) end
     end
 
     -- Melee/ranged equalisation — count DPS-only, then swap until |diff| ≤ 1.
@@ -301,8 +334,9 @@ function Splitter:Compute(roster)
                         if tgt.role == "DAMAGER" and entryRange(tgt) == "RANGED" and not tgt.locked then
                             local ws, wt = resolveDmgWeight(src), resolveDmgWeight(tgt)
                             local delta = math.abs((sumA - sumB)
-                                + (fromIsA and (wt - ws) or (ws - wt)))
-                            if not bestDelta or delta < bestDelta then
+                                + 2 * (fromIsA and (wt - ws) or (ws - wt)))
+                            if (not bestDelta or delta < bestDelta)
+                               and swapKeeps(fromTeam, i, toTeam, j) then
                                 bestDelta, bestI, bestJ = delta, i, j
                             end
                         end
@@ -344,6 +378,8 @@ function Splitter:Compute(roster)
         healsA  = healsA, healsB = healsB,
         dpsA    = dpsA, dpsB = dpsB,
         warnings = warnings,
+        noRole   = roster.noRole or 0,
+        signature = SplitW.Roster:Signature(roster),
     }
 end
 
@@ -356,8 +392,8 @@ end
 --   21-30   → A=groups 1+2+3,      B=groups 4+5+6         (15 max each)
 --   31-40   → A=groups 1+2+3+4,    B=groups 5+6+7+8       (20 max each)
 -- ============================================================
-function Splitter:GetTargetGroups(split)
-    local maxTeam = math.max(#split.teamA, #split.teamB)
+function Splitter:GetTargetGroups(split, teamSize)
+    local maxTeam = teamSize or math.max(#split.teamA, #split.teamB)
     local perTeam = math.max(1, math.min(4, math.ceil(maxTeam / 5)))
     local A, B = {}, {}
     for i = 1, perTeam do A[#A + 1] = i end
@@ -366,65 +402,104 @@ function Splitter:GetTargetGroups(split)
 end
 
 -- ============================================================
--- BUILD ASSIGNMENT PLAN
--- Fills team A subgroups left-to-right (5 per slot), then team B.
--- Skips no-op moves (player already in correct subgroup).
+-- TARGET SUBGROUPS
+-- positions: Roster:Positions(), every raid member with their live subgroup.
+-- Returns name -> subgroup for ALL of them, never more than 5 per subgroup.
+-- Members who are not in the split keep their place when there is room;
+-- otherwise they go to the last free subgroup.
 -- ============================================================
-function Splitter:BuildPlan(split, roster)
-    local plan = {}
-    local aGroups, bGroups = self:GetTargetGroups(split)
+local GROUP_SIZE, NUM_GROUPS = 5, 8
 
-    -- For each team, count[g] tracks the FUTURE population of group g while
-    -- we assign team members. It starts pre-populated with raid members who
-    -- are NOT in this team (they keep their current subgroup, or get
-    -- re-assigned later by the OTHER team's pass — but for capacity-planning
-    -- we treat them as occupying their current slot). This fixes the case
-    -- where a target subgroup already contains an off-split player (offline,
-    -- pet, non-split-member) and the previous logic over-packed it past 5/5,
-    -- causing SetRaidSubgroup to silently fail with "groupe complet".
-    local function assignTeam(team, groups)
-        local inThisTeam = {}
-        for _, e in ipairs(team) do inThisTeam[e.raidIndex] = true end
+function Splitter:BuildTargets(split, positions)
+    local groupsA, groupsB = self:GetTargetGroups(split)
+    local teamOf = {}
+    for _, e in ipairs(split.teamA) do teamOf[e.name] = "A" end
+    for _, e in ipairs(split.teamB) do teamOf[e.name] = "B" end
 
-        local count = {}
-        for _, g in ipairs(groups) do count[g] = 0 end
-        if roster then
-            for _, list in ipairs({roster.tanks or {}, roster.healers or {}, roster.dps or {}}) do
-                for _, e in ipairs(list) do
-                    local g = e.subgroup
-                    if g and count[g] ~= nil and not inThisTeam[e.raidIndex] then
-                        count[g] = count[g] + 1
-                    end
-                end
+    local count, targets = {}, {}
+    for g = 1, NUM_GROUPS do count[g] = 0 end
+    local function place(p, g)
+        targets[p.name] = g
+        count[g] = count[g] + 1
+    end
+    local function firstFree(groups)
+        for _, g in ipairs(groups) do
+            if count[g] < GROUP_SIZE then return g end
+        end
+    end
+    local lastFirst = {}
+    for g = NUM_GROUPS, 1, -1 do lastFirst[#lastFirst + 1] = g end
+
+    local function assign(team, groups)
+        local allowed = {}
+        for _, g in ipairs(groups) do allowed[g] = true end
+        -- Players already in one of the right subgroups stay: fewer moves.
+        for _, p in ipairs(positions) do
+            if teamOf[p.name] == team and allowed[p.subgroup] and count[p.subgroup] < GROUP_SIZE then
+                place(p, p.subgroup)
             end
         end
-
-        for _, e in ipairs(team) do
-            local target
-            -- Prefer keeping the player in their current subgroup if it's
-            -- one of this team's target groups and still has room — this
-            -- minimises the number of moves and keeps the apply faster.
-            if e.subgroup and count[e.subgroup] ~= nil and count[e.subgroup] < 5 then
-                target = e.subgroup
-            else
-                for _, g in ipairs(groups) do
-                    if count[g] < 5 then target = g; break end
-                end
-            end
-            if not target then target = groups[#groups] end -- overflow safety
-            count[target] = count[target] + 1
-            if e.subgroup ~= target then
-                plan[#plan + 1] = {
-                    raidIndex = e.raidIndex,
-                    target    = target,
-                    name      = e.name,
-                    fromGroup = e.subgroup,
-                }
+        for _, p in ipairs(positions) do
+            if teamOf[p.name] == team and not targets[p.name] then
+                place(p, firstFree(groups) or firstFree(lastFirst))
             end
         end
     end
+    assign("A", groupsA)
+    assign("B", groupsB)
+    assign(nil, { 1, 2, 3, 4, 5, 6, 7, 8 })
+    return targets
+end
 
-    assignTeam(split.teamA, aGroups)
-    assignTeam(split.teamB, bGroups)
-    return plan
+-- ============================================================
+-- NEXT MOVE
+-- Returns { name, raidIndex, target, swapIndex, swapName } or nil when nobody
+-- is left to move. In order of preference:
+--   1. a swap that puts both players in the right place
+--   2. a plain move into a subgroup with room
+--   3. a swap with someone who has to leave the full target subgroup
+-- Each one puts at least one player in their final subgroup.
+-- ============================================================
+function Splitter:NextMove(targets, positions, skip)
+    local count = {}
+    for _, p in ipairs(positions) do count[p.subgroup] = (count[p.subgroup] or 0) + 1 end
+
+    local move, swap
+    for _, p in ipairs(positions) do
+        local target = targets[p.name]
+        if target and target ~= p.subgroup and not (skip and skip[p.name]) then
+            local hasRoom = (count[target] or 0) < GROUP_SIZE
+            if hasRoom and not move then
+                move = { name = p.name, raidIndex = p.raidIndex, target = target }
+            end
+            for _, q in ipairs(positions) do
+                if q.subgroup == target and targets[q.name] ~= target then
+                    local s = { name = p.name, raidIndex = p.raidIndex, target = target,
+                                swapIndex = q.raidIndex, swapName = q.name }
+                    if targets[q.name] == p.subgroup then return s end
+                    if not hasRoom and not swap then swap = s end
+                end
+            end
+        end
+    end
+    return move or swap
+end
+
+-- Number of calls Apply will need, by playing the moves on a copy.
+function Splitter:CountMoves(targets, positions)
+    local sim, byName = {}, {}
+    for i, p in ipairs(positions) do
+        sim[i] = { name = p.name, raidIndex = p.raidIndex, subgroup = p.subgroup }
+        byName[p.name] = sim[i]
+    end
+    local n = 0
+    while n < 2 * #sim do
+        local move = self:NextMove(targets, sim)
+        if not move then break end
+        n = n + 1
+        local p = byName[move.name]
+        if move.swapName then byName[move.swapName].subgroup = p.subgroup end
+        p.subgroup = move.target
+    end
+    return n
 end

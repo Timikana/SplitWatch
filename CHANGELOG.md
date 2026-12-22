@@ -6,6 +6,41 @@ versionnage selon [SemVer](https://semver.org/lang/fr/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Ajouté
+- **Support de WoW Forever** (interface `16001`), avec sa propre bannière. La règle « Bloodlust par équipe » y est désactivée, car Bloodlust n'y est pas un effet de raid. La règle « Décurse » n'y compte que Mage et Druide.
+- **Source « Compteur de dégâts Blizzard »**, choisie par défaut — lit le compteur intégré au jeu, sans aucun addon. Les profils et presets réglés sur Details! (l'ancien défaut) y passent une seule fois ; Details! reste disponible dans l'onglet Réglages. Quand le jeu verrouille les chiffres pendant un combat, SplitWatch garde les derniers chiffres lisibles.
+- **Source « Automatique »** — prend le compteur Blizzard, puis Details!, Recount ou Skada s'il n'a aucune donnée. Si la source choisie n'est pas installée, SplitWatch bascule aussi en automatique au lieu de donner 50 à tout le monde.
+- **Nouveaux avertissements** dans l'Aperçu : la source n'a aucune donnée pour ce raid, ou des joueurs n'ont pas de rôle assigné.
+- **Broker** — les barres d'infos (LibDataBroker) affichent le split proposé (« A 10 / B 10 », en orange s'il n'est plus à jour). SplitWatch apparaît aussi dans le menu des addons du jeu (retail et Forever). L'infobulle montre la source active, et maj + clic gauche calcule un split et ouvre l'Aperçu.
+- Interface retail `120105` et `120107`.
+
+### Corrigé
+- **« Appliquer » ne rangeait pas le raid** — un déplacement vers un groupe déjà plein échoue sans message, et SplitWatch annonçait quand même « split appliqué ». Il échange maintenant deux joueurs quand le groupe visé est plein, vérifie chaque déplacement, réessaie, et liste les joueurs qui n'ont pas pu bouger.
+- **« Diffuser à l'application »** n'envoyait rien : la fonction de chat utilisée n'existe plus. Les longues listes sont aussi découpées pour tenir dans un message.
+- **Équilibrage avec des données partielles** — un joueur sans donnée comptait pour 50 face à des DPS en millions. Il reçoit maintenant la moyenne de son rôle.
+- **Contraintes** — un échange fait pour une règle ne casse plus une règle déjà respectée, et le score utilisé pour choisir l'échange est exact.
+- **Joueurs sans rôle assigné** — ils étaient ignorés par les contraintes et par l'équilibre mêlée/distance.
+- **Recount** — la lecture visait une table qui n'existe pas dans Recount.
+- **Niveau d'objet** — fonctionne avec les joueurs d'autres royaumes et sur MoP Classic. Les données d'un scan de 40 joueurs n'expirent plus avant la fin du scan. La spé mêlée/distance est de nouveau détectée.
+- **`/splitw lock <nom> A|B`** ne marchait jamais. Le nom peut maintenant être tapé sans majuscule ni royaume. Les noms de presets gardent leurs majuscules.
+- **Presets** — les règles « CD externe » et « Immunité soak » sont enfin sauvegardées.
+- **Bannière « Le roster a changé »** — elle n'apparaît plus après un simple changement de groupe, dont ceux faits par SplitWatch.
+- **Stats « Avant »** fausses au-delà de 20 joueurs.
+- **Mode test** — un split calculé avec des joueurs simulés ne peut plus être appliqué au vrai raid.
+- **`/splitw preview`** ouvre directement l'onglet Aperçu au lieu de Réglages.
+- **Bannière Classic** — l'avertissement « Version Classic » s'affiche maintenant en haut du panneau, visible sur tous les onglets, au lieu du bas de l'onglet Réglages. Les clients non français affichent enfin le texte au lieu de la clé `WARN_CLASSIC`.
+- Plusieurs avertissements restaient en anglais sur un client français, et quatre boutons étaient trop étroits pour leur texte.
+- **Affichage** — les badges « NEW » recouvraient la case de la ligne du dessus, la source active était coupée à droite, et les totaux DPS/HPS débordaient sur le titre « Équipe B » (ils s'affichent maintenant en abrégé : 13.37M).
+
+### Changé
+- **« Auto-refresh après combat » devient « Proposer de recalculer après un combat »** — l'option n'avait aucun effet. Elle affiche maintenant un bouton Recalculer dans l'Aperçu.
+- Le clic droit sur l'icône minimap et `/splitw apply` respectent l'option « Confirmer avant d'appliquer ». `/splitw reset` et `/splitw lock clear` demandent confirmation.
+- Les presets intégrés ne changent plus la source DPS.
+
+- **0 addons requis**. Sister addons : BossWatch, TankWatch.
+
 ## [0.3.5] - 2026-08-12
 
 ### Changé

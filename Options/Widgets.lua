@@ -66,7 +66,13 @@ local function markAsNew(widget, key)
 
     local badge = CreateFrame("Frame", nil, widget, "BackdropTemplate")
     badge:SetSize(38, 16)
-    badge:SetPoint("BOTTOMLEFT", widget, "TOPLEFT", -3, 1)
+    -- Beside the label: above the widget it would cover the row above.
+    local label = widget.newBadgeAnchor or widget.Text
+    if label then
+        badge:SetPoint("LEFT", label, "RIGHT", 6, 0)
+    else
+        badge:SetPoint("LEFT", widget, "RIGHT", 6, 0)
+    end
     badge:SetFrameLevel((widget.GetFrameLevel and widget:GetFrameLevel() or 1) + 5)
     badge:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8x8",
@@ -149,6 +155,7 @@ O.makeDropdown = function(parent, label, key, options, x, y, width, tip, availab
     local labelFS = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     labelFS:SetPoint("BOTTOMLEFT", dd, "TOPLEFT", 0, 2)
     labelFS:SetText(label)
+    dd.newBadgeAnchor = labelFS
     dd:SetupMenu(function(_, root)
         for _, opt in ipairs(options) do
             local available = (not availabilityFn) or availabilityFn(opt.value)

@@ -23,19 +23,27 @@ function O.Pages.weights(parent)
     cintro:SetWidth(600); cintro:SetJustifyH("LEFT")
     cintro:SetText("|cffaaaaaa" .. L["Composition rules applied AFTER the score-based snake distribution. Each toggle swaps minimally-disruptive DPS pairs to satisfy the rule."] .. "|r")
     _registerInSection(cintro)
-    markAsNew(makeCheck(parent, L["Battle Rez per team (Druid/DK/Warlock/Hunter/Paladin/DH)"],
+    markAsNew(makeCheck(parent, L["Battle Rez per team (Druid/DK/Warlock)"],
         "constraintBR", 14, -58,
         L["Enforce at least one battle-rez class per team."]), "constraintBR")
-    markAsNew(makeCheck(parent, L["Bloodlust per team (Shaman/Mage/Hunter/Evoker)"],
-        "constraintLust", 14, -86,
-        L["Enforce at least one Bloodlust/Heroism/Time Warp/Primal Rage source per team."]), "constraintLust")
+    if SplitW.Splitter:IsConstraintAvailable("constraintLust") then
+        markAsNew(makeCheck(parent, L["Bloodlust per team (Shaman/Mage/Hunter/Evoker)"],
+            "constraintLust", 14, -86,
+            L["Enforce at least one Bloodlust/Heroism/Time Warp/Primal Rage source per team."]), "constraintLust")
+    else
+        local lust = makeCheck(parent, "|cff808080" .. L["Bloodlust per team"] .. "|r",
+            "constraintLust", 14, -86, L["WoW Forever has no raid-wide Bloodlust, so this rule is ignored."])
+        lust:SetMotionScriptsWhileDisabled(true)
+        lust:Disable()
+    end
     markAsNew(makeCheck(parent, L["Balance melee vs ranged"],
         "constraintMR", 14, -114,
         L["Equalise the melee/ranged DPS ratio between teams. Class-based heuristic (Druid/Shaman/Hunter default to ranged)."]), "constraintMR")
     markAsNew(makeCheck(parent, L["Mass Dispel per team (Priest)"],
         "constraintMassDisp", 14, -142,
         L["Enforce at least one Priest per team for Mass Dispel."]), "constraintMassDisp")
-    markAsNew(makeCheck(parent, L["Decurse per team (Mage/Druid/Shaman)"],
+    markAsNew(makeCheck(parent, SplitW.IS_FOREVER and L["Decurse per team (Mage/Druid)"]
+            or L["Decurse per team (Mage/Druid/Shaman)"],
         "constraintDecurse", 14, -170,
         L["Enforce at least one decurse class per team."]), "constraintDecurse")
     markAsNew(makeCheck(parent, L["External CD healer per team (Paladin/Priest/Druid/Monk healer)"],
@@ -192,7 +200,7 @@ function O.Pages.weights(parent)
             row_empty = row_empty or content:CreateFontString(nil, "OVERLAY", "GameFontDisable")
             row_empty:SetPoint("TOPLEFT", content, "TOPLEFT", 14, -10)
             row_empty:SetWidth(560); row_empty:SetJustifyH("LEFT")
-            row_empty:SetText(L["No raid members detected. Use /splitw test for a simulated 20-man roster."])
+            row_empty:SetText(L["No raid members detected. Use /splitw test for a simulated raid."])
             row_empty:Show()
         elseif row_empty then
             row_empty:Hide()
@@ -211,7 +219,7 @@ function O.Pages.weights(parent)
         return SplitW.Roster:IsTestMode() and L["Disable test mode"] or L["Enable test mode"]
     end
     local testBtn = makeButton(parent, testLabel(), 350, -800, 160, function() end,
-        L["Use a simulated 20-man roster for UI testing."])
+        L["Use a simulated raid to try the addon alone. Its size is set on the Preview tab."])
     testBtn:SetScript("OnClick", function()
         SplitW.Roster:SetTestMode(not SplitW.Roster:IsTestMode())
         testBtn:SetText(testLabel())

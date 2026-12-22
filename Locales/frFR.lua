@@ -12,8 +12,8 @@ L["Enable test mode"]  = "Activer le mode test"
 L["Disable test mode"] = "Désactiver le mode test"
 L["not installed"] = "non installé"
 L["Item Level (inspect)"] = "Niveau d'objet (inspect)"
-L["Details!/Recount/Skada read live DPS+HPS from those addons when loaded. Item Level inspects each raid member (28y range). Manual uses the per-player sliders on the Weights tab."] =
-    "Details!/Recount/Skada lisent DPS et HPS en direct depuis ces addons quand ils sont chargés. Niveau d'objet inspecte chaque membre du raid (portée 28y). Manuel utilise les sliders par joueur de l'onglet Joueurs."
+L["The Blizzard damage meter is built into the game and needs no addon. Automatic uses it first, then Details!, Recount or Skada if it has no data. Item Level inspects each raid member (28y range). Manual uses the per-player sliders on the Composition tab."] =
+    "Le compteur de dégâts Blizzard est intégré au jeu et ne demande aucun addon. Automatique le prend en premier, puis Details!, Recount ou Skada s'il n'a aucune donnée. Niveau d'objet inspecte chaque membre du raid (portée 28 m). Manuel utilise les sliders par joueur de l'onglet Composition."
 L["Scan raid ilvl"] = "Scanner l'ilvl du raid"
 L["Inspect every raid member to fetch their average item level. Each inspect is ~1.5s and limited to a 28-yard range. Active only when the Item Level source is selected."] =
     "Inspecte chaque membre du raid pour récupérer son niveau d'objet moyen. Chaque inspect prend ~1.5s et est limité à 28 yards de portée. Actif seulement quand la source Niveau d'objet est sélectionnée."
@@ -26,12 +26,13 @@ L["Confirm before applying"] = "Confirmer avant d'appliquer"
 L["Show a popup before mass-moving raid members"] = "Affiche une fenêtre de confirmation avant de déplacer tout le raid"
 L["Print summary on apply"] = "Afficher le résumé après application"
 L["Print a one-line summary to chat after a successful apply"] = "Affiche un résumé d'une ligne dans le chat après une application réussie"
-L["Auto-refresh after combat"] = "Auto-refresh après combat"
-L["Recompute weights from the DPS source every time combat ends"] = "Recalcule les poids depuis la source DPS à chaque fin de combat"
+L["Offer to recompute after combat"] =
+    "Proposer de recalculer après un combat"
+L["After each fight, show a Recompute button on the Preview tab. The split never changes by itself."] =
+    "Après chaque combat, affiche un bouton Recalculer dans l'onglet Aperçu. Le split ne change jamais tout seul."
 
 L["DPS source"] = "Source DPS"
 L["Manual (per-player slider)"] = "Manuel (slider par joueur)"
-L["Built-in (combat log)"] = "Intégré (combat log)"
 L["Pick the data source for DPS / HPS"] = "Choisir la source des poids DPS / HPS"
 L["Built-in parses the WoW combat log natively (no addon needed). Details!/Recount/Skada read from those addons when loaded. Manual uses the Weights tab sliders."] =
     "Intégré : parse le combat log WoW nativement (aucun addon requis). Details!/Recount/Skada : lit depuis ces addons quand ils sont chargés. Manuel : utilise les sliders de l'onglet Poids."
@@ -51,14 +52,13 @@ L["Composition rules applied AFTER the score-based snake distribution. Each togg
     "Règles de composition appliquées APRÈS la distribution snake basée sur le score. Chaque toggle swap les paires de DPS les plus proches en score pour satisfaire la règle."
 L["Drag to resize the options window. Saved account-wide."] =
     "Glisse pour redimensionner la fenêtre. Sauvegardé pour tout le compte."
-L["Reset all weights"] = "Réinitialiser tous les poids"
+L["Reset all weights"] = "Poids par défaut"
 L["Reset every stored weight back to the default value."] = "Remet tous les poids enregistrés à la valeur par défaut."
 L["Refresh roster"] = "Rafraîchir le roster"
 L["Re-read the raid roster from Blizzard's API."] = "Relit le roster du raid depuis l'API Blizzard."
 L["Toggle test mode"] = "Activer le mode test"
-L["Use a simulated 20-man roster for UI testing."] = "Utilise un faux roster de 20 joueurs pour tester l'UI."
-L["No raid members detected. Use /splitw test for a simulated 20-man roster."] =
-    "Aucun membre de raid détecté. Tape /splitw test pour simuler un raid à 20."
+L["No raid members detected. Use /splitw test for a simulated raid."] =
+    "Aucun membre de raid détecté. Tape /splitw test pour simuler un raid."
 
 -- Preview page
 L["Preview the split"] = "Aperçu du split"
@@ -208,8 +208,8 @@ L["Open BossWatch options"] = "Ouvrir les options BossWatch"
 L["Open TankWatch options"] = "Ouvrir les options TankWatch"
 
 -- Blizzard settings page
-L["Auto-split your 20-man raid — v%s\nClick the button below to open the SplitWatch options panel."] =
-    "Sépare automatiquement ton raid 20 — v%s\nClique sur le bouton ci-dessous pour ouvrir le panneau SplitWatch."
+L["Auto-split your raid — v%s\nClick the button below to open the SplitWatch options panel."] =
+    "Sépare automatiquement ton raid — v%s\nClique sur le bouton ci-dessous pour ouvrir le panneau SplitWatch."
 L["Open SplitWatch options"] = "Ouvrir les options SplitWatch"
 L["Open the floating SplitWatch options panel."] = "Ouvre le panneau d'options flottant de SplitWatch."
 L["You can also use the slash command: /splitw"] = "Tu peux aussi utiliser la commande : /splitw"
@@ -223,7 +223,8 @@ L["commands:"] = "commandes :"
 L["open options"] = "ouvrir les options"
 L["compute and show split preview"] = "calculer et afficher l'aperçu du split"
 L["apply the current split via SetRaidSubgroup"] = "appliquer le split actuel via SetRaidSubgroup"
-L["toggle simulated 20-man roster"] = "activer/désactiver le faux roster 20"
+L["toggle a simulated raid"] =
+    "activer/désactiver un raid simulé"
 L["reset all settings + reload"] = "tout réinitialiser + recharger l'UI"
 L["pin a player to a team"] = "verrouille un joueur sur une équipe"
 L["manage saved presets"] = "gérer les presets sauvegardés"
@@ -237,7 +238,6 @@ L["usage: /splitw preset save|load|delete <name> | list"] =
     "usage : /splitw preset save|load|delete <nom> | list"
 L["locked %s → %s"] = "%s verrouillé sur l'équipe %s"
 L["unlocked %s"] = "%s déverrouillé"
-L["all locks cleared"] = "tous les verrouillages effacés"
 L["usage: /splitw lock <name> A|B|free  |  /splitw lock clear"] =
     "usage : /splitw lock <nom> A|B|free  |  /splitw lock clear"
 
@@ -249,7 +249,7 @@ L["Broadcast channel"] = "Canal d'annonce"
 L["Where to post the team-rosters message when Broadcast is enabled."] =
     "Où poster le message de composition quand l'annonce est activée."
 L["Auto-rebalance after manual swap"] = "Recalculer auto après swap manuel"
-L["When OFF (default), a 2-click manual swap on Aperçu only moves those two players. When ON, the algorithm recomputes the entire split with the swapped pair locked, redistributing everyone else."] =
+L["When OFF (default), a 2-click manual swap only moves those two players. When ON, the algorithm recomputes the entire split with the swapped pair locked, redistributing everyone else."] =
     "Quand DÉSACTIVÉ (défaut), un swap manuel à 2 clics sur Aperçu ne déplace que ces deux joueurs. Quand ACTIVÉ, l'algo recalcule tout le split avec la paire échangée verrouillée, redistribuant tout le monde."
 L["Raid chat"]    = "Canal raid"
 L["Raid warning"] = "Avertissement raid"
@@ -260,7 +260,7 @@ L["Say"]          = "Dire"
 L["Presets"] = "Presets"
 L["Save the current constraints + locks + DPS source under a name. Reload any preset before a specific fight."] =
     "Sauvegarde les contraintes + verrouillages + source DPS actuels sous un nom. Recharge n'importe quel preset avant un fight."
-L["Save preset"] = "Sauvegarder le preset"
+L["Save preset"] = "Enregistrer"
 L["Save the current configuration under the name in the box."] = "Sauvegarde la configuration actuelle sous le nom saisi."
 L["Load"] = "Charger"
 L["Delete"] = "Supprimer"
@@ -300,25 +300,23 @@ L["Enforce at least one full damage-immunity class (Divine Shield / Ice Block / 
     "Force au moins une classe avec immunité complète (Bouclier divin / Bloc de glace / Aspect de la tortue) par équipe."
 
 -- Constraint warnings (v0.3.1)
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tNo healer with an external defensive in the raid — constraint cannot be satisfied."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tAucun heal avec un CD externe dans le raid — contrainte non satisfaite."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tCouldn't swap to satisfy external CDs (no compatible healer pair)."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tSwap impossible pour les CD externes (pas de paire de heals compatible)."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tNo immunity class (Paladin / Mage / Hunter) in the raid — constraint cannot be satisfied."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tAucune classe avec immunité (Paladin / Mage / Hunter) dans le raid — contrainte non satisfaite."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tCouldn't swap to satisfy soak immunity."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tSwap impossible pour l'immunité soak."
-L["test mode on (20 simulated members)"] = "mode test activé (20 membres simulés)"
+L["No healer with an external defensive in the raid — constraint cannot be satisfied."] =
+    "Aucun heal avec un CD externe dans le raid — contrainte non satisfaite."
+L["Couldn't swap to satisfy external CDs (no compatible healer pair)."] =
+    "Swap impossible pour les CD externes (pas de paire de heals compatible)."
+L["No immunity class (Paladin / Mage / Hunter) in the raid — constraint cannot be satisfied."] =
+    "Aucune classe avec immunité (Paladin / Mage / Hunter) dans le raid — contrainte non satisfaite."
+L["Couldn't swap to satisfy soak immunity."] =
+    "Swap impossible pour l'immunité soak."
 L["test mode off"] = "mode test désactivé"
 
 -- Misc
 L["|cffffd100SplitWatch|r v%s loaded — type |cffffff00/splitw|r for options"] =
     "|cffffd100SplitWatch|r v%s chargé — tape |cffffff00/splitw|r pour les options"
-L["WARN_CLASSIC"] = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tVersion Classic — UI pas encore testée à fond en raid, merci de signaler les bugs."
+L["Classic version — UI not fully tested in raids yet, please report bugs."] = "Version Classic — UI pas encore testée à fond en raid, merci de signaler les bugs."
 L["Panel"] = "Panneau"
 L["Panel opacity"] = "Opacité du panneau"
 L["Opacity of this options window. Saved account-wide."] = "Opacité de cette fenêtre. Sauvegardée pour tout le compte."
-L["Test mode ON (20 simulated)"] = "Mode test ACTIF (20 simulés)"
 L["Test mode ON (%d simulated)"] = "Mode test ACTIF (%d simulés)"
 L["Test roster size"] = "Taille du raid test"
 L["Number of simulated players when test mode is on. Tank/healer/DPS ratios scale automatically (e.g. 10-man → 2T+2H+6DPS, 25-man → 2T+5H+18DPS, 40-man → 3T+9H+28DPS)."] =
@@ -329,8 +327,8 @@ L["Source used for the split:"] = "Source utilisée pour le calcul :"
 
 -- Constraints
 L["Constraints"] = "Contraintes"
-L["Battle Rez per team (Druid/DK/Warlock/Hunter/Paladin/DH)"] =
-    "Battle Rez par équipe (Druide/DK/Démo/Hunter/Paladin/Démoniste Hunter)"
+L["Battle Rez per team (Druid/DK/Warlock)"] =
+    "Battle Rez par équipe (Druide/DK/Démoniste)"
 L["Enforce at least one battle-rez class per team."] = "Force au moins une classe avec Battle Rez par équipe."
 L["Bloodlust per team (Shaman/Mage/Hunter/Evoker)"] =
     "Bloodlust par équipe (Chaman/Mage/Hunter/Evoker)"
@@ -345,24 +343,24 @@ L["Decurse per team (Mage/Druid/Shaman/Monk)"] = "Décurse par équipe (Mage/Dru
 L["Enforce at least one decurse class per team."] = "Force au moins une classe pouvant décurse par équipe."
 
 -- Constraint warnings
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tNo Battle Rez class in the raid — constraint cannot be satisfied."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tAucune classe avec Battle Rez dans le raid — contrainte non satisfaite."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tNo Bloodlust giver in the raid — constraint cannot be satisfied."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tAucun donneur de Bloodlust dans le raid — contrainte non satisfaite."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tNo Priest in the raid — Mass Dispel constraint cannot be satisfied."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tAucun Prêtre dans le raid — contrainte Mass Dispel non satisfaite."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tNo decurse class in the raid — constraint cannot be satisfied."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tAucune classe décurse dans le raid — contrainte non satisfaite."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tCouldn't swap to satisfy Battle Rez (no compatible role pair)."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tSwap impossible pour satisfaire Battle Rez (pas de paire de rôle compatible)."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tCouldn't swap to satisfy Bloodlust (no compatible role pair)."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tSwap impossible pour satisfaire Bloodlust (pas de paire de rôle compatible)."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tCouldn't swap to satisfy Mass Dispel."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tSwap impossible pour satisfaire Mass Dispel."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tCouldn't swap to satisfy Decurse."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tSwap impossible pour satisfaire Décurse."
-L["|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tCouldn't fully balance melee/ranged ratio."] =
-    "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:16:16:0:0|tImpossible d'équilibrer totalement le ratio melee/distance."
+L["No Battle Rez class in the raid — constraint cannot be satisfied."] =
+    "Aucune classe avec Battle Rez dans le raid — contrainte non satisfaite."
+L["No Bloodlust giver in the raid — constraint cannot be satisfied."] =
+    "Aucun donneur de Bloodlust dans le raid — contrainte non satisfaite."
+L["No Priest in the raid — Mass Dispel constraint cannot be satisfied."] =
+    "Aucun Prêtre dans le raid — contrainte Mass Dispel non satisfaite."
+L["No decurse class in the raid — constraint cannot be satisfied."] =
+    "Aucune classe décurse dans le raid — contrainte non satisfaite."
+L["Couldn't swap to satisfy Battle Rez (no compatible role pair)."] =
+    "Swap impossible pour satisfaire Battle Rez (pas de paire de rôle compatible)."
+L["Couldn't swap to satisfy Bloodlust (no compatible role pair)."] =
+    "Swap impossible pour satisfaire Bloodlust (pas de paire de rôle compatible)."
+L["Couldn't swap to satisfy Mass Dispel."] =
+    "Swap impossible pour satisfaire Mass Dispel."
+L["Couldn't swap to satisfy Decurse."] =
+    "Swap impossible pour satisfaire Décurse."
+L["Couldn't fully balance melee/ranged ratio."] =
+    "Impossible d'équilibrer totalement le ratio melee/distance."
 L["Source preview"] = "Aperçu de la source"
 L["Live values read from the selected source for the current (or test) roster."] =
     "Valeurs lues en direct depuis la source sélectionnée, pour le roster actuel (ou test)."
@@ -403,6 +401,28 @@ L["• Fix: Apply was failing with \"group is full\" when a target subgroup alre
 L["• Apply minimises moves: players whose current subgroup is already in their team's target groups stay put rather than being shuffled around."] =
     "• Apply minimise les déplacements : les joueurs dont le sous-groupe actuel fait déjà partie des groupes cibles de leur équipe restent en place plutôt que d'être déplacés inutilement."
 
+-- v0.4.0
+L["• WoW Forever support. MoP Classic and retail 12.1.7 are supported too."] =
+    "• Support de WoW Forever. MoP Classic et retail 12.1.7 sont aussi supportés."
+L["• New default DPS source: the Blizzard damage meter, built into the game, no addon needed. Profiles and presets saved on the old default (Details!) switch once; you can pick Details! again in Setup."] =
+    "• Nouvelle source DPS par défaut : le compteur de dégâts Blizzard, intégré au jeu, sans aucun addon. Les profils et presets réglés sur l'ancien défaut (Details!) y passent une seule fois ; tu peux remettre Details! dans Réglages."
+L["• New Automatic source: the Blizzard meter first, then Details!, Recount or Skada if it has no data."] =
+    "• Nouvelle source Automatique : le compteur Blizzard d'abord, puis Details!, Recount ou Skada s'il n'a aucune donnée."
+L["• Fix: Apply now really sorts the raid. It swaps two players when the target group is full, checks every move, retries, and lists anyone it could not move."] =
+    "• Fix : Appliquer range vraiment le raid. Il échange deux joueurs quand le groupe visé est plein, vérifie chaque déplacement, réessaie, et liste ceux qu'il n'a pas pu bouger."
+L["• Fix: balancing with partial data. A player without data gets the average of their role instead of 50."] =
+    "• Fix : équilibrage avec des données partielles. Un joueur sans donnée reçoit la moyenne de son rôle au lieu de 50."
+L["• Fix: broadcast on Apply, Recount reading, item level scan across realms and on MoP Classic, /splitw lock, presets missing two rules."] =
+    "• Fix : annonce à l'Apply, lecture de Recount, scan du niveau d'objet entre royaumes et sur MoP Classic, /splitw lock, presets auxquels il manquait deux règles."
+L["• Fix: a split computed in test mode can no longer be applied to the real raid."] =
+    "• Fix : un split calculé en mode test ne peut plus être appliqué au vrai raid."
+L["• Data broker: info bars show the proposed split. Shift + left click computes it and opens the Preview."] =
+    "• Data broker : les barres d'infos affichent le split proposé. Maj + clic gauche le calcule et ouvre l'Aperçu."
+L["• After a fight, SplitWatch can offer a Recompute button (option in Setup). It never recomputes by itself."] =
+    "• Après un combat, SplitWatch peut proposer un bouton Recalculer (option dans Réglages). Il ne recalcule jamais tout seul."
+L["• Display: NEW badges, long labels and team totals no longer overlap."] =
+    "• Affichage : les badges NEW, les textes longs et les totaux d'équipe ne se chevauchent plus."
+
 -- v0.3.5
 L["• Patch 12.1 compatibility — TOC bumped (120100 retail, 50504 MoP Classic). Full 12.1 API audit: nothing SplitWatch uses is broken; the new secret-value returns on group APIs never apply to your own raid members."] =
     "• Compatibilité patch 12.1 — TOC mis à jour (120100 retail, 50504 MoP Classic). Audit complet de l'API 12.1 : rien de ce que SplitWatch utilise n'est cassé ; les nouvelles valeurs secrètes sur les API de groupe ne s'appliquent jamais aux membres de ton propre raid."
@@ -418,3 +438,51 @@ L["• Fix: cross-realm player names (Name-Realm) now match correctly against me
     "• Fix : les noms de joueurs cross-realm (Nom-Royaume) sont maintenant matchés correctement avec les damage meters qui les stockent sous forme courte — les deux variantes sont testées."
 L["• New /splitw dps debug command — dumps which actors the active source returns and matches them against the roster."] =
     "• Nouvelle commande /splitw dps debug — dump les acteurs renvoyés par la source active et les rapproche du roster."
+
+-- Data sources, Apply report, WoW Forever
+L["Automatic (best available)"] =
+    "Automatique (la meilleure disponible)"
+L["Blizzard damage meter"] =
+    "Compteur de dégâts Blizzard"
+L["%d players with data"] =
+    "%d joueurs avec des données"
+L["(locked during combat)"] =
+    "(verrouillé pendant le combat)"
+L["(%s is not loaded)"] =
+    "(%s n'est pas chargé)"
+L["split incomplete — %d players could not be moved: %s"] =
+    "Split incomplet — %d joueurs n'ont pas pu être déplacés : %s"
+L["this split does not match the current raid — recompute it first"] =
+    "Ce split ne correspond pas au raid actuel — recalcule-le d'abord."
+L["%d raid members are not in this split — recompute to include them"] =
+    "%d membres du raid ne sont pas dans ce split — recalcule pour les inclure."
+L["New fight data since last compute."] =
+    "Nouvelles données de combat depuis le dernier calcul."
+L["Other groups: %d"] =
+    "Autres groupes : %d"
+L["The DPS source has no data for this raid yet — manual weights were used."] =
+    "La source DPS n'a pas encore de données pour ce raid — les poids manuels ont été utilisés."
+L["Some players have no assigned role — they are counted as DPS."] =
+    "Certains joueurs n'ont pas de rôle assigné — ils sont comptés comme DPS."
+L["Bloodlust per team"] =
+    "Bloodlust par équipe"
+L["WoW Forever has no raid-wide Bloodlust, so this rule is ignored."] =
+    "WoW Forever n'a pas de Bloodlust de raid, cette règle est donc ignorée."
+L["Decurse per team (Mage/Druid)"] =
+    "Décurse par équipe (Mage/Druide)"
+L["WoW Forever version — not fully tested in raids yet, please report bugs."] =
+    "Version WoW Forever — pas encore testée à fond en raid, merci de signaler les bugs."
+L["Use a simulated raid to try the addon alone. Its size is set by the slider below."] =
+    "Utilise un raid simulé pour essayer l'addon tout seul. Sa taille se règle avec le slider en dessous."
+L["Use a simulated raid to try the addon alone. Its size is set on the Preview tab."] =
+    "Utilise un raid simulé pour essayer l'addon tout seul. Sa taille se règle dans l'onglet Aperçu."
+L["Reset every SplitWatch setting, profile, lock and preset, then reload the UI? This can't be undone."] =
+    "Réinitialiser tous les réglages, profils, verrous et presets de SplitWatch, puis recharger l'interface ? C'est irréversible."
+L["show what the DPS source returns"] =
+    "afficher ce que renvoie la source DPS"
+L["• 0 required addons — Details!/Recount/Skada/Item Level/Manual all still optional. Sister addons to BossWatch + TankWatch."] =
+    "• 0 addon requis — Details!/Recount/Skada/Niveau d'objet/Manuel restent optionnels. Addons jumeaux de BossWatch + TankWatch."
+
+-- Broker
+L["no split"] = "aucun split"
+L["shift + left-click: compute and preview"] = "maj + clic gauche : calculer et voir l'aperçu"
